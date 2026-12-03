@@ -106,8 +106,27 @@ class WebSocketSnapshotServer:
                     action = data.get("action")
                     if action == "pause":
                         self.player.pause()
+                    
+                    elif action == "play":
+                        self.player.play()
+                    elif action == "pause":
+                        self.player.pause()
+                    elif action == "toggle":
+                        self.player.pause()
                     elif action == "next":
                         self.player.next_track()
+                    elif action == "prev":
+                        self.player.prev_track()
+                    elif action == "seek":
+                        pos = data.get("position_ms")
+                        if pos is not None:
+                            self.player.seek(float(pos) / 1000.0)
+                        elif data.get("position") is not None:
+                            self.player.seek(float(data["position"]))
+                    elif action == "privacy":
+                        # broadcast privacy state or handle
+                        pass
+
                     elif action == "stop":
                         self.player.stop()
                 except Exception:

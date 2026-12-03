@@ -111,6 +111,13 @@ class MPVPlayer:
         paused = self.get_property("pause")
         return self.command(["set_property", "pause", not paused])
 
+
+    def seek(self, seconds: float) -> bool:
+        return self.command(["seek", seconds, "absolute"])
+
+    def play(self) -> bool:
+        return self.command(["set_property", "pause", False])
+
     def next_track(self) -> bool:
         return self.command(["playlist-next"])
 
