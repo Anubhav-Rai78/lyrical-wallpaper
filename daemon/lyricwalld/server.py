@@ -124,8 +124,20 @@ class WebSocketSnapshotServer:
                         elif data.get("position") is not None:
                             self.player.seek(float(data["position"]))
                     elif action == "privacy":
-                        # broadcast privacy state or handle
-                        pass
+                        priv = data.get("privacy")
+                        if priv is not None:
+                            self.player.set_privacy(bool(priv))
+                        else:
+                            self.player.toggle_privacy()
+                    elif action in ("script_mode", "script"):
+                        mode_arg = data.get("mode") or data.get("script_mode")
+                        if mode_arg:
+                            if mode_arg.lower() == "toggle":
+                                self.player.toggle_script_mode()
+                            else:
+                                self.player.set_script_mode(mode_arg)
+                        else:
+                            self.player.toggle_script_mode()
 
                     elif action == "stop":
                         self.player.stop()
@@ -142,9 +154,25 @@ class WebSocketSnapshotServer:
             try:
                 if self.clients:
                     status = self.player.get_status()
+                    if getattr(self.player, "privacy_mode", False):
+                        status = {
+                            "state": "playing" if self.player.is_running() else "stopped",
+                            "time_pos": 0.0,
+                            "duration": 0.0,
+                            "media_title": "",
+                            "filename": "",
+                            "paused": False,
+                            "volume": 0.0,
+                        }
+                    script_mode = getattr(self.player, "script_mode", "romanized")
                     snapshot = {
                         "type": "state_snapshot",
                         "status": status,
+                        "privacy_mode": getattr(self.player, "privacy_mode", False),
+                        "script_mode": script_mode,
+                        "playing": False if getattr(self.player, "privacy_mode", False) else (status.get("state") == "playing"),
+                        "paused": status.get("paused", False),
+                        "mode": "plain" if getattr(self.player, "privacy_mode", False) else "synced",
                     }
                     payload = json.dumps(snapshot, ensure_ascii=False)
                     webs = list(self.clients)

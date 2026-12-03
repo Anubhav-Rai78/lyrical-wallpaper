@@ -74,15 +74,18 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
 
             # Validate candidate
             if validate_candidate(video_entry, candidate, lines):
-                processed_lines = []
+                original_lines = []
+                romanized_lines = []
                 for l in lines:
                     txt = l.get("text", "")
                     rom = romanize_text(txt) if txt != romanize_text(txt) else ""
-                    processed_lines.append({
+                    original_lines.append({
                         "t": l.get("t", 0.0),
                         "text": txt,
-                        "roman": rom,
-                        "script": "Devanagari/Gurmukhi" if rom else "Latin",
+                    })
+                    romanized_lines.append({
+                        "t": l.get("t", 0.0),
+                        "text": rom if rom else txt,
                     })
 
                 status = "synced" if synced else "plain"
@@ -90,7 +93,9 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
                     "status": status,
                     "source": res.get("source"),
                     "synced": synced,
-                    "lines": processed_lines,
+                    "original_lines": original_lines,
+                    "romanized_lines": romanized_lines,
+                    "lines": romanized_lines,
                     "network_error": False,
                 })
                 if not no_cache:

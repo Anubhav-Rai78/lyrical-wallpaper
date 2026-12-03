@@ -414,6 +414,63 @@ def cmd_resolve_all(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_privacy(args: argparse.Namespace) -> int:
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.player import MPVPlayer
+    except ImportError:
+        print("[error] Cannot import MPVPlayer", file=sys.stderr)
+        return 1
+    player = MPVPlayer()
+    state = args.state.lower()
+    if state == "on":
+        player.set_privacy(True)
+        print("[ok] Privacy mode enabled.")
+    elif state == "off":
+        player.set_privacy(False)
+        print("[ok] Privacy mode disabled.")
+    elif state == "toggle":
+        cur = player.toggle_privacy()
+        print(f"[ok] Privacy mode toggled to: {cur}")
+    elif state == "status":
+        print(f"Privacy mode: {getattr(player, "privacy_mode", False)}")
+    else:
+        print(f"[error] Unknown privacy state: {state} (use on, off, toggle, status)", file=sys.stderr)
+        return 1
+    return 0
+
+
+
+def cmd_script(args: argparse.Namespace) -> int:
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.player import MPVPlayer
+    except ImportError:
+        print("[error] Cannot import MPVPlayer", file=sys.stderr)
+        return 1
+    player = MPVPlayer()
+    state = args.state.lower()
+    if state == "romanized":
+        player.set_script_mode("romanized")
+        print("[ok] Script mode set to romanized.")
+    elif state == "original":
+        player.set_script_mode("original")
+        print("[ok] Script mode set to original.")
+    elif state == "toggle":
+        cur = player.toggle_script_mode()
+        print(f"[ok] Script mode toggled to: {cur}")
+    elif state == "status":
+        print(f"Script mode: {getattr(player, "script_mode", "romanized")}")
+    else:
+        print(f"[error] Unknown script mode: {state} (use romanized, original, toggle, status)", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lyricwallctl", description="LyricWall CLI controller")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -453,9 +510,20 @@ def main(argv: list[str] | None = None) -> int:
 
 
 
+    
+    p_privacy = sub.add_parser("privacy", help="Manage privacy mode (on, off, toggle, status)")
+    p_privacy.add_argument("state", nargs="?", default="status", help="on, off, toggle, status")
+    p_privacy.set_defaults(func=cmd_privacy)
+
+    
+    p_script = sub.add_parser("script", help="Manage script mode (romanized, original, toggle, status)")
+    p_script.add_argument("state", nargs="?", default="status", help="romanized, original, toggle, status")
+    p_script.set_defaults(func=cmd_script)
+
     args = parser.parse_args(argv)
     return int(args.func(args))
 
 
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
+

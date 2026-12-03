@@ -19,6 +19,9 @@ class MPVPlayer:
     def __init__(self, socket_path: str = MPV_SOCKET) -> None:
         self.socket_path = socket_path
         self.process: subprocess.Popen[str] | None = None
+        self.privacy_mode = False
+        self.script_mode = "romanized"
+
 
     def start_daemon(self, initial_urls: list[str] | None = None) -> bool:
         if self.is_running():
@@ -35,6 +38,10 @@ class MPVPlayer:
             "mpv",
             "--idle=yes",
             "--no-video",
+
+            "--load-scripts=no",
+            "--no-input-terminal",
+
             f"--input-ipc-server={self.socket_path}",
             "--audio-display=no",
         ]
@@ -165,3 +172,24 @@ class MPVPlayer:
             "volume": volume,
         }
 
+
+    def set_privacy(self, active: bool) -> bool:
+        self.privacy_mode = active
+        return True
+
+    def toggle_privacy(self) -> bool:
+        self.privacy_mode = not self.privacy_mode
+        return self.privacy_mode
+
+    def set_script_mode(self, mode: str) -> str:
+        m = mode.lower()
+        if m in ("romanized", "original"):
+            self.script_mode = m
+        return self.script_mode
+
+    def toggle_script_mode(self) -> str:
+        if self.script_mode == "romanized":
+            self.script_mode = "original"
+        else:
+            self.script_mode = "romanized"
+        return self.script_mode

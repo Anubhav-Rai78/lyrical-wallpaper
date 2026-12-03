@@ -26,6 +26,7 @@ PlasmoidItem {
     property string mediaTitle: ""
     property string filename: ""
     property bool privacyMode: false
+    property string scriptMode: "romanized"
     property int reconnectInterval: 1000
 
     WebSocket {
@@ -45,6 +46,7 @@ PlasmoidItem {
                     root.daemonPaused = (st.state === "paused")
                 }
                 if (st.paused !== undefined) root.daemonPaused = st.paused
+                if (data.script_mode !== undefined) root.scriptMode = data.script_mode
                 root.wsConnected = true
                 root.reconnectInterval = 1000
             } catch (e) {}
@@ -154,11 +156,23 @@ PlasmoidItem {
                 }
             }
 
-            Controls.Button {
-                text: root.privacyMode ? "👁 Off" : "👁 On"
-                onClicked: {
-                    root.privacyMode = !root.privacyMode
-                    root.sendCommand({ "action": "privacy", "privacy": root.privacyMode })
+            RowLayout {
+                spacing: 4
+
+                Controls.Button {
+                    text: root.scriptMode === "romanized" ? "Aa" : "अ"
+                    onClicked: {
+                        root.scriptMode = (root.scriptMode === "romanized" ? "original" : "romanized")
+                        root.sendCommand({ "action": "script_mode", "mode": root.scriptMode })
+                    }
+                }
+
+                Controls.Button {
+                    text: root.privacyMode ? "👁 Off" : "👁 On"
+                    onClicked: {
+                        root.privacyMode = !root.privacyMode
+                        root.sendCommand({ "action": "privacy", "privacy": root.privacyMode })
+                    }
                 }
             }
         }
