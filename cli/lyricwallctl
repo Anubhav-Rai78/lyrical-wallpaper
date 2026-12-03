@@ -271,6 +271,53 @@ def cmd_next(_args: argparse.Namespace) -> int:
         return 0
     print("[error] Could not skip track (player not running).", file=sys.stderr)
     return 1
+def cmd_wallpaper_install(_args: argparse.Namespace) -> int:
+    p = _paths()
+    p["data_dir"].mkdir(parents=True, exist_ok=True)
+    prev_wp_file = p["data_dir"] / "previous_wallpaper.json"
+    
+    record = {"wallpaperPlugin": None, "parameters": {}, "source": None}
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        try:
+            raw = subprocess.check_output(
+                ["gdbus", "call", "--session", "--dest", "org.kde.plasmashell", "--object-path", "/PlasmaShell", "--method", "org.kde.PlasmaShell.wallpaper", "0"],
+                text=True, stderr=subprocess.DEVNULL, timeout=5
+            )
+            import re
+            m = re.search(r"'wallpaperPlugin': <'([^']+)'>", raw)
+            if m:
+                record["wallpaperPlugin"] = m.group(1)
+                record["source"] = "dbus"
+        except Exception:
+            pass
+    prev_wp_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    print(f"[ok] Saved current wallpaper state to {prev_wp_file}")
+
+    repo_root = Path(__file__).resolve().parent.parent
+    pkg_src = repo_root / "plasma" / "wallpaper"
+    rc, out = _run_quiet(["kpackagetool6", "-t", "Plasma/Wallpaper", "-u", str(pkg_src)])
+    if rc != 0:
+        _run_quiet(["kpackagetool6", "-t", "Plasma/Wallpaper", "-i", str(pkg_src)])
+    print("[ok] Installed/updated com.lyricwall.wallpaper package.")
+
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+        script = 'var d = desktops()[0]; if (d) { d.wallpaperPlugin = "com.lyricwall.wallpaper"; }'
+        rc, out = _run_quiet(["gdbus", "call", "--session", "--dest", "org.kde.plasmashell", "--object-path", "/PlasmaShell", "--method", "org.kde.PlasmaShell.evaluateScript", script])
+        if rc == 0:
+            print("[ok] Applied LyricWall wallpaper via D-Bus.")
+        else:
+            print(f"[warn] Could not apply wallpaper via D-Bus: {out}")
+    return 0
+
+def cmd_wallpaper_revert(_args: argparse.Namespace) -> int:
+    p = _paths()
+    prev_wp_file = p["data_dir"] / "previous_wallpaper.json"
+    if not prev_wp_file.exists():
+        print(f"[error] No previous wallpaper record found at {prev_wp_file}", file=sys.stderr)
+        return 1
+    manifest = {"previous_wallpaper_file": str(prev_wp_file), "home": str(Path.home())}
+    _restore_wallpaper(manifest, dry_run=False)
+    return 0
 
 def cmd_status(_args: argparse.Namespace) -> int:
     p = _paths()
@@ -397,6 +444,13 @@ def main(argv: list[str] | None = None) -> int:
 
     p_next = sub.add_parser("next", help="Skip to next track")
     p_next.set_defaults(func=cmd_next)
+    p_winstall = sub.add_parser("wallpaper-install", help="Save current wallpaper and install LyricWall wallpaper")
+    p_winstall.set_defaults(func=cmd_wallpaper_install)
+
+    p_wrevert = sub.add_parser("wallpaper-revert", help="Restore previous wallpaper")
+    p_wrevert.set_defaults(func=cmd_wallpaper_revert)
+
+
 
 
     args = parser.parse_args(argv)

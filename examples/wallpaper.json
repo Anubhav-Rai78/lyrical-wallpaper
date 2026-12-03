@@ -1,0 +1,29 @@
+{
+  "imagePath": "/home/anubhav/Pictures/Camera/white border.png",
+  "fillMode": "preserveAspectCrop",
+  "lyricZone": {
+    "x": 0.20,
+    "y": 0.15,
+    "width": 0.60,
+    "height": 0.70
+  },
+  "leftStrip": {
+    "x": 0.0,
+    "y": 0.0,
+    "width": 0.15,
+    "height": 1.0,
+    "style": "equalizer"
+  },
+  "rightStrip": {
+    "x": 0.85,
+    "y": 0.0,
+    "width": 0.15,
+    "height": 1.0,
+    "style": "ticker"
+  },
+  "fontFamily": "Inter",
+  "state": "LIVE",
+  "privacyMode": false,
+  "pauseOnBattery": true,
+  "pauseOnFullscreen": true
+}
