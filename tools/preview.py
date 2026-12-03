@@ -47,9 +47,10 @@ def main() -> int:
             root_obj.setProperty("debugOverlay", debug)
             root_obj.setProperty("useABCDFixture", fixture)
             if progress >= 0.0:
-                root_obj.setProperty("animProgress", progress)
+                root_obj.setProperty("previewProgress", progress)
                 root_obj.setProperty("scrollProgress", progress)
             else:
+                root_obj.setProperty("previewProgress", -1.0)
                 root_obj.setProperty("scrollProgress", 1.0)
         
         for _ in range(8):

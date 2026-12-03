@@ -17,7 +17,7 @@
         "o_base": 1.0,
         "pitchCoeff": 1.18,
         "fontWeight": 500,
-        "maxRightEdge": 0.895
+        "maxRightEdge": 0.905
     },
     "obstacles": {
         "posters": [

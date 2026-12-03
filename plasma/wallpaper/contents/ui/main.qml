@@ -1,5 +1,5 @@
 /*
- * LyricWall live synced-lyrics wallpaper (Layout Fix 5 - Single Line Enforcement & Strict Bounds)
+ * LyricWall live synced-lyrics wallpaper (Phase 5 - Consistent Fixed Ladders & Balanced 2-Line Split)
  * License: GPL-3.0-or-later
  */
 import QtQuick
@@ -39,7 +39,7 @@ WallpaperItem {
         { t: 78.0, text: "Guiding light." },
         { t: 81.0, text: "Seamless transition." },
         { t: 84.0, text: "All systems operating at peak harmony today." },
-        { t: 87.0, text: "Layout Fix 5 complete." }
+        { t: 87.0, text: "Phase 5 complete." }
     ]
 
     property real playbackTime: 0.0
@@ -51,8 +51,9 @@ WallpaperItem {
     property bool useABCDFixture: false
     property string testModeVariant: ""
     property real scrollProgress: 1.0
+    property real previewProgress: -1.0
 
-    readonly property var baseLadder: [44, 34, 27, 22, 18, 15, 12]
+    readonly property var sizeLadder: [42, 33, 26, 21, 17, 14, 12]
     readonly property var opacityLadder: [1.00, 0.78, 0.60, 0.45, 0.33, 0.22, 0.00]
     readonly property int fontWeightVal: 500
 
@@ -60,7 +61,7 @@ WallpaperItem {
         id: lyricTimer
         interval: 100
         repeat: true
-        running: scrollProgress >= 1.0 && testModeVariant === ""
+        running: scrollProgress >= 1.0 && testModeVariant === "" && previewProgress < 0.0
         onTriggered: {
             playbackTime += 0.1
             if (playbackTime > 90.0) {
@@ -90,7 +91,7 @@ WallpaperItem {
     property int oldActiveIndex: testModeVariant === "transition" ? 4 : activeIndex
 
     onActiveIndexChanged: {
-        if (activeIndex !== oldActiveIndex) {
+        if (activeIndex !== oldActiveIndex && previewProgress < 0.0) {
             var delta = Math.abs(activeIndex - oldActiveIndex)
             anim.duration = (delta > 1) ? 250 : 380
             scrollProgress = 0.0
@@ -102,6 +103,10 @@ WallpaperItem {
         lyricColumnContainer.updateLayout()
     }
 
+    onPreviewProgressChanged: {
+        lyricColumnContainer.updateLayout()
+    }
+
     NumberAnimation {
         id: anim
         target: root
@@ -110,9 +115,9 @@ WallpaperItem {
         to: 1.0
         duration: 380
         easing.type: Easing.OutCubic
-        running: testModeVariant !== "transition"
+        running: testModeVariant !== "transition" && previewProgress < 0.0
         onRunningChanged: {
-            if (!running) {
+            if (!running && previewProgress < 0.0) {
                 root.oldActiveIndex = root.activeIndex
                 scrollProgress = 1.0
                 lyricColumnContainer.updateLayout()
@@ -187,9 +192,9 @@ WallpaperItem {
 
     Item {
         id: lyricColumnContainer
-        x: parent.width * 0.545
+        x: parent.width * 0.54
         y: parent.height * 0.02
-        width: parent.width * 0.35
+        width: parent.width * 0.36
         height: parent.height * 0.52
 
         transform: Rotation {
@@ -204,43 +209,56 @@ WallpaperItem {
             font.weight: root.fontWeightVal
         }
 
+        function formatLyricText(rawText, basePx, usableW) {
+            if (!rawText) return { text: "", lineCount: 1 }
+            measurer.font.pixelSize = basePx
+            measurer.text = rawText
+            if (measurer.width <= usableW) {
+                return { text: rawText, lineCount: 1 }
+            }
+            var words = rawText.split(" ")
+            if (words.length <= 1) return { text: rawText, lineCount: 1 }
+
+            var bestMid = 0
+            var minDiff = 999999
+            var totalLen = rawText.length
+            var runningLen = 0
+            for (var i = 0; i < words.length - 1; i++) {
+                runningLen += words[i].length + 1
+                var diff = Math.abs(runningLen - (totalLen / 2))
+                if (diff < minDiff) {
+                    minDiff = diff
+                    bestMid = i + 1
+                }
+            }
+            var line1 = words.slice(0, bestMid).join(" ")
+            var line2 = words.slice(bestMid).join(" ")
+            return { text: line1 + "\n" + line2, lineCount: 2 }
+        }
+
         function computeSettled(a) {
             var items = []
-            var usableW = root.width * 0.35
-            var pxSlots = []
+            var usableW = root.width * 0.36
+            var slotData = []
 
             for (var slot = 0; slot < 13; slot++) {
                 var k = slot - 6
                 var absK = Math.min(6, Math.abs(k))
-                var basePx = baseLadder[absK]
+                var basePx = sizeLadder[absK]
                 var lyricIdx = a + k
                 var rawText = root.useABCDFixture ? "ABCD ABCD ABCD ABCD ABCD ABCD" : (lyricIdx >= 0 && lyricIdx < root.fakeLyrics.length ? root.fakeLyrics[lyricIdx].text : "")
-                measurer.font.pixelSize = basePx
-                measurer.text = rawText
-                var wNat = measurer.width
-                var pxVal = (wNat <= usableW) ? basePx : Math.max(12, Math.floor(basePx * (usableW / wNat)))
-                pxSlots.push({
-                    text: rawText,
-                    px: pxVal,
+                var formatted = formatLyricText(rawText, basePx, usableW)
+                slotData.push({
+                    text: formatted.text,
+                    lineCount: formatted.lineCount,
+                    px: basePx,
                     valid: (lyricIdx >= 0 && lyricIdx < root.fakeLyrics.length) || root.useABCDFixture
                 })
             }
 
-            // Outward taper enforcement
-            for (var k = -1; k >= -6; k--) {
-                var slot = k + 6
-                var nextSlot = slot + 1
-                pxSlots[slot].px = Math.min(pxSlots[slot].px, Math.max(12, Math.floor(pxSlots[nextSlot].px * 0.92)))
-            }
-            for (var k = 1; k <= 6; k++) {
-                var slot = k + 6
-                var prevSlot = slot - 1
-                pxSlots[slot].px = Math.min(pxSlots[slot].px, Math.max(12, Math.floor(pxSlots[prevSlot].px * 0.92)))
-            }
-
             var heights = []
             for (var slot = 0; slot < 13; slot++) {
-                heights.push(1.22 * pxSlots[slot].px)
+                heights.push(slotData[slot].lineCount * 1.20 * slotData[slot].px)
             }
 
             var yCenter = root.height * 0.275 - lyricColumnContainer.y
@@ -251,9 +269,7 @@ WallpaperItem {
             for (var k = 0; k < 6; k++) {
                 var slotK = 6 + k
                 var slotNext = 6 + k + 1
-                var px1 = pxSlots[slotK].px
-                var px2 = pxSlots[slotNext].px
-                var gap = 0.34 * Math.min(px1, px2)
+                var gap = 0.34 * Math.min(sizeLadder[Math.abs(k)], sizeLadder[Math.abs(k+1)])
                 curY += (heights[slotK] / 2) + gap + (heights[slotNext] / 2)
                 centerYs[slotNext] = curY
             }
@@ -262,9 +278,7 @@ WallpaperItem {
             for (var k = 0; k > -6; k--) {
                 var slotK = 6 + k
                 var slotPrev = 6 + k - 1
-                var px1 = pxSlots[slotK].px
-                var px2 = pxSlots[slotPrev].px
-                var gap = 0.34 * Math.min(px1, px2)
+                var gap = 0.34 * Math.min(sizeLadder[Math.abs(k)], sizeLadder[Math.abs(k-1)])
                 curY -= (heights[slotK] / 2) + gap + (heights[slotPrev] / 2)
                 centerYs[slotPrev] = curY
             }
@@ -276,19 +290,19 @@ WallpaperItem {
                 var topY = centerYs[slot] - (heights[slot] / 2)
                 items.push({
                     y: topY,
-                    pixelSize: pxSlots[slot].px,
+                    pixelSize: slotData[slot].px,
                     opacity: opVal,
-                    text: pxSlots[slot].text,
-                    valid: pxSlots[slot].valid
+                    text: slotData[slot].text,
+                    valid: slotData[slot].valid
                 })
             }
             return items
         }
 
         function updateLayout() {
-            var a0 = root.oldActiveIndex
+            var a0 = (root.previewProgress >= 0.0) ? Math.max(0, root.activeIndex - 1) : root.oldActiveIndex
             var a1 = root.activeIndex
-            var p = root.scrollProgress
+            var p = (root.previewProgress >= 0.0) ? root.previewProgress : root.scrollProgress
 
             var L0 = computeSettled(a0)
             var L1 = computeSettled(a1)
@@ -325,8 +339,8 @@ WallpaperItem {
                 font.pixelSize: pixelSizeVal
                 font.weight: root.fontWeightVal
                 horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.NoWrap
-                maximumLineCount: 1
+                wrapMode: Text.WordWrap
+                maximumLineCount: 2
                 elide: Text.ElideNone
                 opacity: validVal ? opacityVal : 0.0
             }
@@ -342,40 +356,18 @@ WallpaperItem {
         visible: debugOverlay
 
         Rectangle {
-            x: parent.width * 0.545
+            x: parent.width * 0.54
             y: parent.height * 0.02
-            width: parent.width * 0.35
+            width: parent.width * 0.36
             height: parent.height * 0.52
             color: "transparent"
             border.color: "#ef4444"
             border.width: 2
             Text {
-                text: "Text Column (tilted -6°, center X:0.72, width:0.35, right edge:0.895)"
+                text: "Text Column (tilted -6°, center X:0.72, width:0.36, right edge:0.90)"
                 color: "#ef4444"
                 font.pixelSize: 12
             }
-        }
-
-        Rectangle {
-            x: parent.width * 0.29
-            y: parent.height * 0.0
-            width: parent.width * 0.25
-            height: parent.height * 0.22
-            color: "#f59e0b"
-            opacity: 0.3
-            border.color: "#d97706"
-            border.width: 2
-        }
-
-        Rectangle {
-            x: parent.width * 0.46
-            y: parent.height * 0.52
-            width: parent.width * 0.11
-            height: parent.height * 0.18
-            color: "#10b981"
-            opacity: 0.3
-            border.color: "#059669"
-            border.width: 2
         }
     }
 }
