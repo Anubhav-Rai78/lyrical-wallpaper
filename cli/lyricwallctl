@@ -159,13 +159,27 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     # 4. Delete ~/.local/share/lyricwall and CLI
     cli_path = Path(manifest.get("cli_path") or p["cli"])
     data_dir = Path(manifest.get("data_dir") or p["data_dir"])
-    for target in (cli_path,):
+    gui_bin = cli_path.parent / "lyricwall-gui"
+    desktop_file = Path.home() / ".local" / "share" / "applications" / "lyricwall.desktop"
+    icon_file = Path.home() / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "lyricwall.svg"
+    for target in (cli_path, gui_bin, desktop_file, icon_file):
         if target.exists() or target.is_symlink():
             if dry_run:
                 print(f"[dry-run] Would remove {target}")
             else:
                 target.unlink(missing_ok=True)
                 print(f"[ok] Removed {target}")
+                parent = target.parent
+                home_dir = Path(os.environ.get("HOME", Path.home()))
+                while parent != home_dir and parent != Path("/"):
+                    try:
+                        if parent.exists() and not any(parent.iterdir()):
+                            parent.rmdir()
+                            parent = parent.parent
+                        else:
+                            break
+                    except Exception:
+                        break
     if data_dir.exists():
         if dry_run:
             print(f"[dry-run] Would remove {data_dir}")
@@ -532,6 +546,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 1 if errors > 0 else 0
 
 
+
+def cmd_gui(args: argparse.Namespace) -> int:
+    gui_script = Path(__file__).resolve().parent / "lyricwall-gui"
+    cmd = [sys.executable, str(gui_script)]
+    res = subprocess.run(cmd)
+    return res.returncode
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lyricwallctl", description="LyricWall CLI controller")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -594,6 +616,10 @@ def main(argv: list[str] | None = None) -> int:
     
     p_doc = sub.add_parser("doctor", help="Run system diagnostics and check dependencies")
     p_doc.set_defaults(func=cmd_doctor)
+
+    
+    p_gui = sub.add_parser("gui", help="Launch LyricWall desktop GUI application")
+    p_gui.set_defaults(func=cmd_gui)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

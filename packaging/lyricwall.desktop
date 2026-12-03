@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LyricWall
+Comment=Immersive synchronized desktop lyrics wallpaper & media player
+Exec=lyricwall-gui
+Icon=lyricwall
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=lyricwall

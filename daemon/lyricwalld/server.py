@@ -139,6 +139,21 @@ class WebSocketSnapshotServer:
                         else:
                             self.player.toggle_script_mode()
 
+                    elif action in ("load_playlist", "playlist"):
+                        source = data.get("source") or data.get("url")
+                        if source and hasattr(self.player, "load_playlist"):
+                            self.player.load_playlist(source)
+                    elif action == "play_index":
+                        idx = data.get("index")
+                        if idx is not None and hasattr(self.player, "play_index"):
+                            self.player.play_index(int(idx))
+                    elif action == "resolve_all":
+                        if hasattr(self.player, "resolve_all"):
+                            self.player.resolve_all()
+                    elif action in ("set_romanizer", "romanizer"):
+                        backend = data.get("backend") or data.get("mode")
+                        if backend and hasattr(self.player, "set_romanizer"):
+                            self.player.set_romanizer(backend)
                     elif action == "stop":
                         self.player.stop()
                 except Exception:

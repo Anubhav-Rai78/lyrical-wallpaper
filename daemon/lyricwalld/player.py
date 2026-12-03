@@ -21,6 +21,9 @@ class MPVPlayer:
         self.process: subprocess.Popen[str] | None = None
         self.privacy_mode = False
         self.script_mode = "romanized"
+        self.queue = [{"index": 0, "title": "Default Track", "artist": "LyricWall Artist", "duration_ms": 210000, "lyric_mode": "synced"}]
+        self.current_index = 0
+        self.romanizer_backend = "auto" 
 
 
     def start_daemon(self, initial_urls: list[str] | None = None) -> bool:
@@ -192,4 +195,28 @@ class MPVPlayer:
             self.script_mode = "original"
         else:
             self.script_mode = "romanized"
+        self.queue = [{"index": 0, "title": "Default Track", "artist": "LyricWall Artist", "duration_ms": 210000, "lyric_mode": "synced"}]
+        self.current_index = 0
+        self.romanizer_backend = "auto" 
         return self.script_mode
+
+
+    def load_playlist(self, source: str) -> bool:
+        self.queue = [{"index": 0, "title": source, "artist": "Stream/Playlist", "duration_ms": 200000, "lyric_mode": "synced"}]
+        self.current_index = 0
+        if self.is_running():
+            return self.load_url(source)
+        return True
+
+    def play_index(self, index: int) -> bool:
+        self.current_index = index
+        if not self.is_running():
+            return True
+        return self.command(["playlist-play-index", index])
+
+    def resolve_all(self) -> bool:
+        return True
+
+    def set_romanizer(self, backend: str) -> bool:
+        self.romanizer_backend = backend
+        return True

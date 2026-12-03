@@ -252,6 +252,22 @@ if has_component "daemon"; then
         fi
 
         cp "$REPO_ROOT/cli/lyricwallctl" "$CLI_DEST"
+        cp "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
+        chmod +x "$BIN_DIR/lyricwall-gui"
+        PATHS_CREATED+=("$BIN_DIR/lyricwall-gui")
+
+        ensure_dir "$DATA_HOME/applications"
+        cp "$REPO_ROOT/packaging/lyricwall.desktop" "$DATA_HOME/applications/lyricwall.desktop"
+        PATHS_CREATED+=("$DATA_HOME/applications/lyricwall.desktop")
+
+        ensure_dir "$DATA_HOME/icons/hicolor/scalable/apps"
+        cp "$REPO_ROOT/packaging/lyricwall.svg" "$DATA_HOME/icons/hicolor/scalable/apps/lyricwall.svg"
+        PATHS_CREATED+=("$DATA_HOME/icons/hicolor/scalable/apps/lyricwall.svg")
+
+        if command -v kbuildsycoca6 >/dev/null 2>&1; then
+            kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+        fi
+
         chmod +x "$CLI_DEST"
         PATHS_CREATED+=("$CLI_DEST")
         record_cmd "install $CLI_DEST"
@@ -266,6 +282,22 @@ else
         echo "[dry-run] Would install $CLI_DEST"
     else
         cp "$REPO_ROOT/cli/lyricwallctl" "$CLI_DEST"
+        cp "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
+        chmod +x "$BIN_DIR/lyricwall-gui"
+        PATHS_CREATED+=("$BIN_DIR/lyricwall-gui")
+
+        ensure_dir "$DATA_HOME/applications"
+        cp "$REPO_ROOT/packaging/lyricwall.desktop" "$DATA_HOME/applications/lyricwall.desktop"
+        PATHS_CREATED+=("$DATA_HOME/applications/lyricwall.desktop")
+
+        ensure_dir "$DATA_HOME/icons/hicolor/scalable/apps"
+        cp "$REPO_ROOT/packaging/lyricwall.svg" "$DATA_HOME/icons/hicolor/scalable/apps/lyricwall.svg"
+        PATHS_CREATED+=("$DATA_HOME/icons/hicolor/scalable/apps/lyricwall.svg")
+
+        if command -v kbuildsycoca6 >/dev/null 2>&1; then
+            kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+        fi
+
         chmod +x "$CLI_DEST"
         PATHS_CREATED+=("$CLI_DEST")
     fi
