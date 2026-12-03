@@ -231,9 +231,9 @@ if has_component "daemon"; then
             record_cmd "/usr/bin/python3 -m venv $VENV_DIR"
         fi
         # Install daemon package (with indic extra if requested)
-        PIP_TARGET="$REPO_ROOT/daemon"
+        PIP_TARGET="$REPO_ROOT/daemon[providers]"
         if has_component "indic"; then
-            PIP_TARGET="$REPO_ROOT/daemon[indic]"
+            PIP_TARGET="$REPO_ROOT/daemon[providers,indic]"
         fi
         "$VENV_DIR/bin/pip" install --quiet "$PIP_TARGET" \
             || "$VENV_DIR/bin/pip" install --quiet --no-build-isolation "$PIP_TARGET"

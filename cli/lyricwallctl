@@ -209,6 +209,69 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_start(args: argparse.Namespace) -> int:
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.player import MPVPlayer
+    except ImportError as exc:
+        print(f"[error] Cannot import MPVPlayer: {exc}", file=sys.stderr)
+        return 1
+
+    player = MPVPlayer()
+    initial_urls = [args.url] if getattr(args, "url", None) else None
+    ok = player.start_daemon(initial_urls=initial_urls)
+    if ok:
+        print("[ok] LyricWall player/daemon started successfully.")
+        return 0
+    else:
+        print("[error] Failed to start LyricWall player/daemon.", file=sys.stderr)
+        return 1
+
+def cmd_stop(_args: argparse.Namespace) -> int:
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.player import MPVPlayer
+    except ImportError:
+        return 1
+    player = MPVPlayer()
+    player.stop()
+    print("[ok] LyricWall player/daemon stopped.")
+    return 0
+
+def cmd_pause(_args: argparse.Namespace) -> int:
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.player import MPVPlayer
+    except ImportError:
+        return 1
+    player = MPVPlayer()
+    if player.pause():
+        print("[ok] Toggled pause.")
+        return 0
+    print("[error] Could not toggle pause (player not running).", file=sys.stderr)
+    return 1
+
+def cmd_next(_args: argparse.Namespace) -> int:
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.player import MPVPlayer
+    except ImportError:
+        return 1
+    player = MPVPlayer()
+    if player.next_track():
+        print("[ok] Skipped to next track.")
+        return 0
+    print("[error] Could not skip track (player not running).", file=sys.stderr)
+    return 1
+
 def cmd_status(_args: argparse.Namespace) -> int:
     p = _paths()
     installed = p["manifest"].exists()
@@ -217,6 +280,90 @@ def cmd_status(_args: argparse.Namespace) -> int:
         m = json.loads(p["manifest"].read_text(encoding="utf-8"))
         print(f"Components: {', '.join(m.get('components', []))}")
         print(f"Manifest  : {p['manifest']}")
+
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.player import MPVPlayer
+        player = MPVPlayer()
+        st = player.get_status()
+        print(f"Player    : {st.get('state', 'unknown')}")
+        if st.get('state') != 'stopped' and st.get('state') != 'idle':
+            print(f"  Title   : {st.get('media_title') or st.get('filename')}")
+            print(f"  Position: {st.get('time_pos', 0):.1f}s / {st.get('duration', 0):.1f}s")
+    except Exception:
+        print("Player    : offline")
+    return 0
+
+
+def cmd_resolve_all(args: argparse.Namespace) -> int:
+    # Add daemon to sys.path
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+
+    try:
+        from lyricwalld.playlist import fetch_playlist, parse_playlist_entries
+        from lyricwalld.resolve import resolve_video
+        from lyricwalld.metadata import clean_title
+    except ImportError as exc:
+        print(f"[error] Cannot import lyricwalld modules: {exc}", file=sys.stderr)
+        return 1
+
+    url = args.url
+    print(f"Fetching playlist entries from {url}...")
+    raw = fetch_playlist(url)
+    entries = parse_playlist_entries(raw)
+    total = len(entries)
+    if total == 0:
+        print("No entries found in playlist.")
+        return 0
+
+    counts = {"synced": 0, "plain": 0, "captions": 0, "nothing": 0}
+    sources = {}
+    failures = []
+
+    print(f"Resolving lyrics for {total} playlist items (cache-first)...")
+    for entry in entries:
+        res = resolve_video(entry, force=args.force, no_cache=args.no_cache)
+        status = res.get("status", "nothing")
+        if status == "synced":
+            counts["synced"] += 1
+        elif status == "plain":
+            counts["plain"] += 1
+        elif status == "captions_only" or res.get("source") == "ytcaptions":
+            counts["captions"] += 1
+            status = "captions"
+        else:
+            counts["nothing"] += 1
+            status = "nothing"
+
+        src = res.get("source") or "none"
+        sources[src] = sources.get(src, 0) + 1
+
+        if status == "nothing":
+            cleaned = clean_title(entry.get("title", ""))
+            failures.append((entry.get("index"), entry.get("title"), cleaned))
+
+    print("\n=== LyricWall Resolution Summary Table ===")
+    print(f"Total Playlist Slots : {total}")
+    for state, count in counts.items():
+        pct = (count / total) * 100.0 if total > 0 else 0.0
+        print(f"  {state.capitalize():12s} : {count:2d} ({pct:5.1f}%)")
+
+    print("\nSources breakdown:")
+    for src, count in sources.items():
+        print(f"  {src:20s} : {count}")
+
+    if failures:
+        print(f"\nRemaining Unresolved Songs ({len(failures)}):")
+        for idx, orig, cleaned in failures:
+            print(f"  [{idx:02d}] Original: {orig}")
+            print(f"        Cleaned : {cleaned}")
+    else:
+        print("\nAll songs successfully resolved!")
+
     return 0
 
 
@@ -232,6 +379,25 @@ def main(argv: list[str] | None = None) -> int:
     p_un.add_argument("--keep-config", action="store_true", help="Keep config and cache directories")
     p_un.add_argument("--dry-run", action="store_true", help="Show uninstall actions without modifying files")
     p_un.set_defaults(func=cmd_uninstall)
+    p_res = sub.add_parser("resolve-all", help="Resolve all playlist items and print summary table")
+    p_res.add_argument("url", help="YouTube playlist URL")
+    p_res.add_argument("--force", action="store_true", help="Bypass cache")
+    p_res.add_argument("--no-cache", action="store_true", help="Do not read or write cache")
+    p_res.set_defaults(func=cmd_resolve_all)
+
+    p_start = sub.add_parser("start", help="Start LyricWall player/daemon")
+    p_start.add_argument("url", nargs="?", help="Optional initial media URL")
+    p_start.set_defaults(func=cmd_start)
+
+    p_stop = sub.add_parser("stop", help="Stop LyricWall player/daemon")
+    p_stop.set_defaults(func=cmd_stop)
+
+    p_pause = sub.add_parser("pause", help="Toggle playback pause")
+    p_pause.set_defaults(func=cmd_pause)
+
+    p_next = sub.add_parser("next", help="Skip to next track")
+    p_next.set_defaults(func=cmd_next)
+
 
     args = parser.parse_args(argv)
     return int(args.func(args))
