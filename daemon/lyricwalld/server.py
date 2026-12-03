@@ -1,5 +1,6 @@
 """Localhost WebSocket snapshot server."""
 from __future__ import annotations
+import os
 
 import asyncio
 import json
@@ -13,20 +14,41 @@ from lyricwalld.player import MPVPlayer
 
 logger = logging.getLogger("lyricwalld.server")
 
-TOKEN_FILE = get_config_dir() / "token"
+from lyricwalld.config import get_config_dir, get_runtime_dir
+from lyricwalld.player import MPVPlayer
+
+logger = logging.getLogger("lyricwalld.server")
 
 def get_or_create_token() -> str:
-    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-    if TOKEN_FILE.exists():
+    runtime_dir = get_runtime_dir()
+    try:
+        os.chmod(runtime_dir, 0o700)
+    except Exception:
+        pass
+    token_file = runtime_dir / "token"
+    if token_file.exists():
         try:
-            token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+            token = token_file.read_text(encoding="utf-8").strip()
             if token:
+                os.chmod(token_file, 0o600)
                 return token
         except Exception:
             pass
     token = secrets.token_hex(16)
+    if token_file.exists():
+        try:
+            token_file.unlink()
+        except Exception:
+            pass
+    old_umask = os.umask(0o077)
     try:
-        TOKEN_FILE.write_text(token, encoding="utf-8")
+        fd = os.open(str(token_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.write(fd, token.encode("utf-8"))
+        os.close(fd)
+    finally:
+        os.umask(old_umask)
+    try:
+        os.chmod(token_file, 0o600)
     except Exception:
         pass
     return token
@@ -128,4 +150,3 @@ class WebSocketSnapshotServer:
             self._server.close()
             await self._server.wait_closed()
         logger.info("WebSocket server stopped.")
-

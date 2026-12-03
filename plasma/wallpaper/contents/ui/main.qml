@@ -5,9 +5,72 @@
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.plasmoid
+import QtWebSockets
 
 WallpaperItem {
     id: root
+
+    WebSocket {
+        id: wsClient
+        url: "ws://127.0.0.1:" + wsPort + "/?token=" + wsToken
+        active: true
+        onTextMessageReceived: function(message) {
+            try {
+                var data = JSON.parse(message)
+                if (data.position !== undefined) {
+                    serverPosition = data.position
+                    if (Math.abs(localTrackPosition - serverPosition) > 0.5) {
+                        localTrackPosition = serverPosition
+                        playbackTime = serverPosition
+                    }
+                }
+                if (data.playing !== undefined) {
+                    isPlaying = data.playing
+                }
+                if (data.paused !== undefined) {
+                    daemonPaused = data.paused
+                }
+                if (data.mode !== undefined) {
+                    lyricMode = data.mode
+                }
+                wsConnected = true
+                reconnectInterval = 1000
+            } catch (e) {}
+        }
+        onStatusChanged: {
+            if (status === WebSocket.Error || status === WebSocket.Closed) {
+                wsConnected = false
+                reconnectTimer.restart()
+            } else if (status === WebSocket.Open) {
+                wsConnected = true
+                reconnectInterval = 1000
+            }
+        }
+    }
+
+    Timer {
+        id: reconnectTimer
+        interval: reconnectInterval
+        running: false
+        repeat: false
+        onTriggered: {
+            wsClient.active = false
+            wsClient.active = true
+            reconnectInterval = Math.min(15000, reconnectInterval * 2)
+        }
+    }
+
+    Timer {
+        id: localPosTimer
+        interval: 100
+        repeat: true
+        running: wsConnected && isPlaying && !daemonPaused && lyricMode === "synced" && testModeVariant === "" && previewProgress < 0.0
+        onTriggered: {
+            localTrackPosition += 0.1
+            playbackTime = localTrackPosition
+        }
+    }
+
 
     readonly property var fakeLyrics: [
         { t: 0.0, text: "System boot." },
@@ -52,6 +115,16 @@ WallpaperItem {
     property string testModeVariant: ""
     property real scrollProgress: 1.0
     property real previewProgress: -1.0
+    property string lyricMode: "synced"
+    property bool daemonPaused: false
+    property bool wsConnected: false
+    property int wsPort: 8765
+    property string wsToken: ""
+    property int reconnectInterval: 1000
+    property real localTrackPosition: 0.0
+    property bool isPlaying: false
+    property real serverPosition: 0.0
+
 
     readonly property var sizeLadder: [42, 33, 26, 21, 17, 14, 12]
     readonly property var opacityLadder: [1.00, 0.78, 0.60, 0.45, 0.33, 0.22, 0.00]
@@ -61,7 +134,7 @@ WallpaperItem {
         id: lyricTimer
         interval: 100
         repeat: true
-        running: scrollProgress >= 1.0 && testModeVariant === "" && previewProgress < 0.0
+        running: scrollProgress >= 1.0 && testModeVariant === "" && previewProgress < 0.0 && lyricMode === "synced" && !daemonPaused && (!wsConnected || isPlaying)
         onTriggered: {
             playbackTime += 0.1
             if (playbackTime > 90.0) {
@@ -300,6 +373,20 @@ WallpaperItem {
         }
 
         function updateLayout() {
+            if (root.lyricMode === "plain") {
+                for (var i = 0; i < lineRepeater.count; i++) {
+                    var item = lineRepeater.itemAt(i)
+                    if (!item) continue
+                    var plainIdx = i
+                    var txt = (plainIdx < root.fakeLyrics.length) ? root.fakeLyrics[plainIdx].text : ""
+                    item.textVal = txt
+                    item.validVal = (plainIdx < root.fakeLyrics.length)
+                    item.pixelSizeVal = 17
+                    item.opacityVal = item.validVal ? 0.85 : 0.0
+                    item.y = i * 28
+                }
+                return
+            }
             var a0 = (root.previewProgress >= 0.0) ? Math.max(0, root.activeIndex - 1) : root.oldActiveIndex
             var a1 = root.activeIndex
             var p = (root.previewProgress >= 0.0) ? root.previewProgress : root.scrollProgress

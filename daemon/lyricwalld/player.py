@@ -12,7 +12,8 @@ from typing import Any
 
 logger = logging.getLogger("lyricwalld.player")
 
-MPV_SOCKET = "/tmp/lyricwall-mpv.sock"
+from lyricwalld.config import get_runtime_dir
+MPV_SOCKET = str(get_runtime_dir() / "mpv.sock")
 
 class MPVPlayer:
     def __init__(self, socket_path: str = MPV_SOCKET) -> None:
