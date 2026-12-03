@@ -1,5 +1,5 @@
 /*
- * LyricWall live synced-lyrics wallpaper (Phase 5)
+ * LyricWall live synced-lyrics wallpaper (Phase 5 - Layout Feedback)
  * License: GPL-3.0-or-later
  */
 import QtQuick
@@ -45,6 +45,8 @@ WallpaperItem {
     property string wallpaperState: "LIVE"
     property bool privacyMode: false
     property string fontFamily: "Inter"
+    property string textColor: "#1a1a1a"
+    property bool debugOverlay: false
 
     Timer {
         id: lyricTimer
@@ -76,7 +78,7 @@ WallpaperItem {
     Rectangle {
         id: bgContainer
         anchors.fill: parent
-        color: privacyMode || wallpaperState === "PRIVACY" ? "#090d16" : "#1e293b"
+        color: privacyMode || wallpaperState === "PRIVACY" ? "#090d16" : "#ffffff"
 
         Image {
             id: wallpaperImage
@@ -89,7 +91,7 @@ WallpaperItem {
         Rectangle {
             anchors.fill: parent
             color: "#000000"
-            opacity: privacyMode || wallpaperState === "PRIVACY" ? 0.95 : 0.35
+            opacity: privacyMode || wallpaperState === "PRIVACY" ? 0.95 : 0.0
             Behavior on opacity { NumberAnimation { duration: 500 } }
         }
     }
@@ -99,7 +101,7 @@ WallpaperItem {
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: parent.width * 0.12
+        width: parent.width * 0.085
         visible: wallpaperState === "LIVE" && !privacyMode
 
         Column {
@@ -108,11 +110,11 @@ WallpaperItem {
             Repeater {
                 model: 8
                 Rectangle {
-                    width: 4
+                    width: 3
                     height: (Math.sin(playbackTime * 3 + index * 0.8) + 1.2) * 16
-                    color: "#38bdf8"
-                    opacity: 0.7
-                    radius: 2
+                    color: "#0284c7"
+                    opacity: 0.8
+                    radius: 1.5
                     Behavior on height { SpringAnimation { spring: 3.0; damping: 0.4 } }
                 }
             }
@@ -124,7 +126,7 @@ WallpaperItem {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: parent.width * 0.12
+        width: parent.width * 0.085
         visible: wallpaperState === "LIVE" && !privacyMode
 
         Column {
@@ -134,9 +136,9 @@ WallpaperItem {
                 model: 5
                 Text {
                     text: "0" + (currentIndex + index + 1)
-                    color: index === 0 ? "#f8fafc" : "#64748b"
+                    color: index === 0 ? "#0f172a" : "#64748b"
                     font.family: fontFamily
-                    font.pixelSize: index === 0 ? 14 : 11
+                    font.pixelSize: index === 0 ? 13 : 10
                     font.bold: index === 0
                 }
             }
@@ -144,72 +146,123 @@ WallpaperItem {
     }
 
     Item {
-        id: lyricWall
-        anchors.centerIn: parent
-        width: parent.width * 0.60
-        height: parent.height * 0.70
+        id: lyricColumnContainer
+        x: parent.width * 0.43
+        y: parent.height * 0.02
+        width: parent.width * 0.50
+        height: parent.height * 0.54
         visible: wallpaperState === "LIVE" && !privacyMode
+
+        transform: Rotation {
+            origin.x: lyricColumnContainer.width / 2
+            origin.y: lyricColumnContainer.height / 2
+            angle: -6
+        }
+
+        property real scrollOffset: currentIndex
+
+        Behavior on scrollOffset {
+            SpringAnimation {
+                spring: 4.0
+                damping: 0.65
+            }
+        }
 
         Item {
             anchors.fill: parent
 
             Repeater {
-                model: 7
+                model: 11
                 delegate: Item {
                     id: slotItem
                     required property int index
 
-                    property int offset: index - 3
-                    property int targetIndex: root.currentIndex + offset
-                    property bool isValid: targetIndex >= 0 && targetIndex < root.fakeLyrics.length
+                    readonly property real distanceFromMiddle: (index - 5) + (lyricColumnContainer.scrollOffset - Math.floor(lyricColumnContainer.scrollOffset))
+                    readonly property int targetIndex: Math.floor(lyricColumnContainer.scrollOffset) + (index - 5)
+                    readonly property bool isValid: targetIndex >= 0 && targetIndex < root.fakeLyrics.length
 
                     width: parent.width
-                    height: 48
-                    y: (parent.height / 2) + (offset * 60) - 24
+                    height: 36
+                    y: (parent.height / 2) + ((index - 5) * 38) - 18
 
-                    Behavior on y {
-                        SpringAnimation {
-                            spring: 3.5
-                            damping: 0.6
-                        }
-                    }
+                    readonly property real curveFactor: Math.max(0.0, Math.cos(distanceFromMiddle * 0.28 * Math.PI))
+                    
+                    scale: isValid ? (0.25 + (0.85 * curveFactor)) : 0.2
+                    opacity: isValid ? (0.15 + (0.85 * curveFactor)) : 0.0
 
-                    opacity: {
-                        if (!isValid) return 0.0
-                        if (offset === 0) return 1.0
-                        if (Math.abs(offset) === 1) return 0.7
-                        if (Math.abs(offset) === 2) return 0.4
-                        return 0.15
+                    Behavior on scale {
+                        SpringAnimation { spring: 4.0; damping: 0.7 }
                     }
                     Behavior on opacity {
-                        NumberAnimation { duration: 300 }
-                    }
-
-                    scale: {
-                        if (!isValid) return 0.8
-                        if (offset === 0) return 1.15
-                        if (Math.abs(offset) === 1) return 0.95
-                        return 0.85
-                    }
-                    Behavior on scale {
-                        SpringAnimation {
-                            spring: 3.5
-                            damping: 0.5
-                        }
+                        NumberAnimation { duration: 150 }
                     }
 
                     Text {
                         anchors.centerIn: parent
                         text: isValid ? root.fakeLyrics[targetIndex].text : ""
-                        color: offset === 0 ? "#f8fafc" : "#94a3b8"
+                        color: root.textColor
                         font.family: root.fontFamily
-                        font.pixelSize: offset === 0 ? 28 : 20
-                        font.bold: offset === 0
+                        font.pixelSize: 24
+                        font.bold: Math.abs(distanceFromMiddle) < 0.5
                         horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 2
                         elide: Text.ElideRight
-                        width: parent.width
+                        width: parent.width * 0.9
                     }
                 }
+            }
+        }
+    }
+
+    Item {
+        anchors.fill: parent
+        visible: debugOverlay
+
+        Rectangle {
+            x: parent.width * 0.43
+            y: parent.height * 0.02
+            width: parent.width * 0.50
+            height: parent.height * 0.54
+            color: "transparent"
+            border.color: "#ef4444"
+            border.width: 2
+            Text {
+                text: "Text Column (tilted -6°)"
+                color: "#ef4444"
+                font.pixelSize: 12
+            }
+        }
+
+        Rectangle {
+            x: parent.width * 0.29
+            y: parent.height * 0.0
+            width: parent.width * 0.25
+            height: parent.height * 0.22
+            color: "#f59e0b"
+            opacity: 0.3
+            border.color: "#d97706"
+            border.width: 2
+            Text {
+                text: "Posters Obstacle"
+                color: "#b45309"
+                font.pixelSize: 12
+            }
+        }
+
+        Rectangle {
+            x: parent.width * 0.46
+            y: parent.height * 0.52
+            width: parent.width * 0.11
+            height: parent.height * 0.18
+            color: "#10b981"
+            opacity: 0.3
+            border.color: "#059669"
+            border.width: 2
+            Text {
+                text: "Head Obstacle"
+                color: "#047857"
+                font.pixelSize: 12
             }
         }
     }
