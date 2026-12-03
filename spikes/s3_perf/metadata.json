@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [{"Name": "LyricWall Spike"}],
+        "Description": "S3 performance spike",
+        "Id": "com.lyricwall.spike.s3perf",
+        "License": "GPL-3.0-or-later",
+        "Name": "LyricWall S3 Perf",
+        "Version": "0.1.0"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

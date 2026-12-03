@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [{"Name": "LyricWall Test"}],
+        "Category": "Multimedia",
+        "Description": "Skeleton plasmoid spike",
+        "Id": "com.lyricwall.spike.controls",
+        "License": "GPL-3.0-or-later",
+        "Name": "LyricWall Spike Controls",
+        "Version": "0.1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
