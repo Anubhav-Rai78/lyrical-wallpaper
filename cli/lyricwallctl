@@ -488,6 +488,50 @@ def cmd_mask_edit(args: argparse.Namespace) -> int:
     return res.returncode
 
 
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    print("Running LyricWall Doctor diagnostics...")
+    errors = 0
+    warnings = 0
+
+    py_ver = sys.version_info
+    if py_ver >= (3, 11):
+        print(f"  [OK] Python version {py_ver.major}.{py_ver.minor}.{py_ver.micro}")
+    else:
+        print(f"  [FAIL] Python version {py_ver.major}.{py_ver.minor} (requires >= 3.11)")
+        errors += 1
+
+    for mod in ("websockets", "yt_dlp"):
+        try:
+            __import__(mod)
+            print(f"  [OK] Python module \x27{mod}\x27 available")
+        except ImportError:
+            print(f"  [WARN] Python module \x27{mod}\x27 not installed in base environment")
+            warnings += 1
+
+    import shutil
+    for bin_name in ("mpv", "yt-dlp", "kpackagetool6", "systemctl"):
+        if shutil.which(bin_name):
+            print(f"  [OK] External binary \x27{bin_name}\x27 found")
+        else:
+            print(f"  [WARN] External binary \x27{bin_name}\x27 not found in PATH")
+            warnings += 1
+
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.config import get_config_dir, get_cache_dir, get_runtime_dir
+        for name, d in [("Config", get_config_dir()), ("Cache", get_cache_dir()), ("Runtime", get_runtime_dir())]:
+            print(f"  [OK] {name} directory: {d}")
+    except Exception as exc:
+        print(f"  [WARN] Could not check daemon config paths: {exc}")
+        warnings += 1
+
+    print(f"\nDoctor check complete: {errors} errors, {warnings} warnings.")
+    return 1 if errors > 0 else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lyricwallctl", description="LyricWall CLI controller")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -546,6 +590,10 @@ def main(argv: list[str] | None = None) -> int:
     p_mask_edit = sub.add_parser("mask-edit", help="Launch visual mask editor for image")
     p_mask_edit.add_argument("image_path", nargs="?", default="", help="Path to wallpaper image")
     p_mask_edit.set_defaults(func=cmd_mask_edit)
+
+    
+    p_doc = sub.add_parser("doctor", help="Run system diagnostics and check dependencies")
+    p_doc.set_defaults(func=cmd_doctor)
 
     args = parser.parse_args(argv)
     return int(args.func(args))
