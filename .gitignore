@@ -1,13 +1,39 @@
-# Local feasibility environment and generated/private data
-.feasibility-venv/
+# Virtual environments & build artifacts
+.venv/
+venv/
+*venv*/
 __pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets, cookies, local caches & runtime outputs
+cookies*
+*.cookie
+.cache/
+cache/
 *.lrc
 *.vtt
 *.srt
-*.json
-!spikes/*.json.example
+*.log
+
+# Spike generated data & copyrighted lyric outputs
 spikes/results.json
+spikes/round2b-results.json
 spikes/romanization-results.json
+spikes/pipeline_test_output.txt
 spikes/yt-dlp-venv/
-cookies*
-.cache/
+spikes/py312-venv/
+
+# Personal photos (keep only explicitly committed examples)
+*.png
+*.jpg
+*.jpeg
+*.webp
+!examples/*.png
+!examples/*.jpg
+!examples/*.jpeg
+!examples/*.webp

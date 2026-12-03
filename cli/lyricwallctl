@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""LyricWall CLI controller and manifest-based standalone uninstaller."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+
+def _paths() -> dict[str, Path]:
+    home = Path.home()
+    xdg_data = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
+    xdg_config = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config"))
+    xdg_cache = Path(os.environ.get("XDG_CACHE_HOME", home / ".cache"))
+    return {
+        "home": home,
+        "data_dir": xdg_data / "lyricwall",
+        "manifest": xdg_data / "lyricwall" / "manifest.json",
+        "config_dir": xdg_config / "lyricwall",
+        "cache_dir": xdg_cache / "lyricwall",
+        "systemd_unit": xdg_config / "systemd" / "user" / "lyricwalld.service",
+        "cli": home / ".local" / "bin" / "lyricwallctl",
+    }
+
+
+def _run_quiet(cmd: list[str], env: dict[str, str] | None = None) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(cmd, text=True, capture_output=True, check=False, env=env)
+        return proc.returncode, (proc.stdout + proc.stderr).strip()
+    except FileNotFoundError:
+        return 127, f"command not found: {cmd[0]}"
+
+
+def _restore_wallpaper(manifest: dict[str, Any], dry_run: bool) -> None:
+    prev_path_str = manifest.get("previous_wallpaper_file")
+    if not prev_path_str:
+        return
+    prev_path = Path(prev_path_str)
+    if not prev_path.exists():
+        return
+    try:
+        prev = json.loads(prev_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"[warn] Could not read previous wallpaper record: {exc}")
+        return
+
+    plugin = prev.get("wallpaperPlugin")
+    if not plugin:
+        return
+
+    # Only call live plasmashell D-Bus when uninstalling from the real matching HOME.
+    home = Path.home()
+    real_home_uid = Path(os.path.expanduser("~"))
+    dbus_ok = bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS")) and str(home) == manifest.get("home")
+    if not dbus_ok or home != real_home_uid:
+        print(f"[info] Skipping live D-Bus wallpaper restore in isolated HOME ({home}); saved plugin was {plugin}")
+        return
+
+    if dry_run:
+        print(f"[dry-run] Would restore wallpaper plugin: {plugin}")
+        return
+
+    script_lines = [
+        "var d = desktops()[0];",
+        f'if (d) {{ d.wallpaperPlugin = {json.dumps(plugin)};',
+    ]
+    params = prev.get("parameters") or {}
+    if params:
+        script_lines.append(f'd.currentConfigGroup = ["Wallpaper", {json.dumps(plugin)}, "General"];')
+        for key, val in params.items():
+            if key in ("wallpaperPlugin",) or key.endswith("Default"):
+                continue
+            script_lines.append(f"d.writeConfig({json.dumps(key)}, {json.dumps(val)});")
+    script_lines.append("}")
+    rc, out = _run_quiet(
+        [
+            "gdbus",
+            "call",
+            "--session",
+            "--dest",
+            "org.kde.plasmashell",
+            "--object-path",
+            "/PlasmaShell",
+            "--method",
+            "org.kde.PlasmaShell.evaluateScript",
+            "\n".join(script_lines),
+        ]
+    )
+    if rc == 0:
+        print(f"[ok] Restored previous wallpaper plugin: {plugin}")
+    else:
+        print(f"[warn] Could not restore wallpaper via D-Bus ({out})")
+
+
+def _should_purge_user_dirs(args: argparse.Namespace) -> bool:
+    if args.keep_config:
+        return False
+    if args.purge:
+        return True
+    if not sys.stdin.isatty():
+        return False
+    p = _paths()
+    existing = [d for d in (p["config_dir"], p["cache_dir"]) if d.exists()]
+    if not existing:
+        return False
+    joined = ", ".join(str(d) for d in existing)
+    ans = input(f"Delete config/cache directories ({joined})? [y/N]: ").strip().lower()
+    return ans in ("y", "yes")
+
+
+def cmd_uninstall(args: argparse.Namespace) -> int:
+    p = _paths()
+    manifest_path = p["manifest"]
+    if not manifest_path.exists():
+        print("LyricWall is not installed (no manifest found). Nothing to do.")
+        return 0
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    dry_run = bool(args.dry_run)
+
+    # 1. Restore previous wallpaper
+    _restore_wallpaper(manifest, dry_run)
+
+    # 2. Stop/disable/remove systemd user unit
+    unit_path = Path(manifest.get("systemd_unit") or p["systemd_unit"])
+    if os.environ.get("DBUS_SESSION_BUS_ADDRESS") and Path.home() == Path(os.path.expanduser("~")):
+        if not dry_run:
+            _run_quiet(["systemctl", "--user", "stop", "lyricwalld.service"])
+            _run_quiet(["systemctl", "--user", "disable", "lyricwalld.service"])
+    if unit_path.exists():
+        if dry_run:
+            print(f"[dry-run] Would remove {unit_path}")
+        else:
+            unit_path.unlink(missing_ok=True)
+            print(f"[ok] Removed systemd unit {unit_path}")
+            if os.environ.get("DBUS_SESSION_BUS_ADDRESS") and Path.home() == Path(os.path.expanduser("~")):
+                _run_quiet(["systemctl", "--user", "daemon-reload"])
+
+    # 3. Remove kpackages
+    for entry in manifest.get("kpackages", []):
+        pkg_type = entry.get("type")
+        pkg_id = entry.get("id")
+        if not pkg_type or not pkg_id:
+            continue
+        if dry_run:
+            print(f"[dry-run] Would run: kpackagetool6 -t {pkg_type} -r {pkg_id}")
+        else:
+            rc, out = _run_quiet(["kpackagetool6", "-t", pkg_type, "-r", pkg_id])
+            if rc == 0:
+                print(f"[ok] Uninstalled {pkg_type} {pkg_id}")
+            else:
+                print(f"[info] Package {pkg_id} already removed or absent ({out})")
+
+    # 4. Delete ~/.local/share/lyricwall and CLI
+    cli_path = Path(manifest.get("cli_path") or p["cli"])
+    data_dir = Path(manifest.get("data_dir") or p["data_dir"])
+    for target in (cli_path,):
+        if target.exists() or target.is_symlink():
+            if dry_run:
+                print(f"[dry-run] Would remove {target}")
+            else:
+                target.unlink(missing_ok=True)
+                print(f"[ok] Removed {target}")
+    if data_dir.exists():
+        if dry_run:
+            print(f"[dry-run] Would remove {data_dir}")
+        else:
+            shutil.rmtree(data_dir, ignore_errors=True)
+            print(f"[ok] Removed {data_dir}")
+
+    # 5. Config and cache (ask or --purge / --keep-config)
+    purge = _should_purge_user_dirs(args)
+    for d in (p["config_dir"], p["cache_dir"]):
+        if d.exists():
+            if purge:
+                if dry_run:
+                    print(f"[dry-run] Would remove {d}")
+                else:
+                    shutil.rmtree(d, ignore_errors=True)
+                    print(f"[ok] Purged {d}")
+            else:
+                print(f"[kept] {d} (pass --purge to remove)")
+
+    # 6. Clean up empty dirs created exclusively by installer (deepest first)
+    for raw_dir in sorted(manifest.get("dirs_created_if_new", []), key=len, reverse=True):
+        d = Path(raw_dir)
+        if not purge and d in (p["config_dir"], p["cache_dir"]):
+            continue
+        if d.exists() and d.is_dir():
+            try:
+                if not any(d.iterdir()):
+                    if dry_run:
+                        print(f"[dry-run] Would remove empty dir {d}")
+                    else:
+                        d.rmdir()
+            except OSError:
+                pass
+
+    # 7. Never auto-remove apt packages; print command only if added by installer
+    added_apt = (manifest.get("apt_packages") or {}).get("added_by_installer") or []
+    if added_apt:
+        print(f"\nPackages recorded as added by installer. To remove manually run:\n  sudo apt remove {' '.join(added_apt)}")
+
+    return 0
+
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    p = _paths()
+    installed = p["manifest"].exists()
+    print(f"Installed : {installed}")
+    if installed:
+        m = json.loads(p["manifest"].read_text(encoding="utf-8"))
+        print(f"Components: {', '.join(m.get('components', []))}")
+        print(f"Manifest  : {p['manifest']}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="lyricwallctl", description="LyricWall CLI controller")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_status = sub.add_parser("status", help="Show LyricWall installation status")
+    p_status.set_defaults(func=cmd_status)
+
+    p_un = sub.add_parser("uninstall", help="Uninstall LyricWall using manifest.json")
+    p_un.add_argument("--purge", action="store_true", help="Also delete config and cache directories")
+    p_un.add_argument("--keep-config", action="store_true", help="Keep config and cache directories")
+    p_un.add_argument("--dry-run", action="store_true", help="Show uninstall actions without modifying files")
+    p_un.set_defaults(func=cmd_uninstall)
+
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

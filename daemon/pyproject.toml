@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lyricwalld"
+version = "0.1.0"
+description = "LyricWall background daemon for KDE Plasma 6"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+providers = ["yt-dlp>=2025.1", "rapidfuzz>=3.0", "websockets>=12.0", "syncedlyrics>=1.0"]
+indic = ["aksharamukha>=2.0"]
+asr = ["faster-whisper>=1.0"]
+dev = ["pytest>=8.0", "ruff>=0.4"]
+
+[project.scripts]
+lyricwalld = "lyricwalld.main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lyricwalld*"]

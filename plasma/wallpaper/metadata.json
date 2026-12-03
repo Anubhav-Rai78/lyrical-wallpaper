@@ -1,0 +1,19 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "LyricWall Contributors"
+            }
+        ],
+        "Category": "Multimedia",
+        "Description": "Live synced-lyrics wallpaper for KDE Plasma 6",
+        "Icon": "preferences-desktop-wallpaper",
+        "Id": "com.lyricwall.wallpaper",
+        "License": "GPL-3.0-or-later",
+        "Name": "LyricWall",
+        "Version": "0.1.0"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell",
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
