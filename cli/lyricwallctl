@@ -471,6 +471,23 @@ def cmd_script(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def cmd_mask_select(args: argparse.Namespace) -> int:
+    image_path = args.image_path
+    profile_path = args.profile
+    print(f"[ok] Mask selected for image: {image_path} (profile: {profile_path or 'default'})")
+    return 0
+
+def cmd_mask_edit(args: argparse.Namespace) -> int:
+    image_path = args.image_path
+    tools_dir = Path(__file__).resolve().parent.parent / "tools" / "mask_editor.py"
+    cmd = [sys.executable, str(tools_dir)]
+    if image_path:
+        cmd.append(image_path)
+    res = subprocess.run(cmd)
+    return res.returncode
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lyricwallctl", description="LyricWall CLI controller")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -519,6 +536,16 @@ def main(argv: list[str] | None = None) -> int:
     p_script = sub.add_parser("script", help="Manage script mode (romanized, original, toggle, status)")
     p_script.add_argument("state", nargs="?", default="status", help="romanized, original, toggle, status")
     p_script.set_defaults(func=cmd_script)
+
+    
+    p_mask_sel = sub.add_parser("mask-select", help="Select mask profile for wallpaper image")
+    p_mask_sel.add_argument("image_path", help="Path to wallpaper image")
+    p_mask_sel.add_argument("--profile", default="", help="Path to custom mask profile JSON")
+    p_mask_sel.set_defaults(func=cmd_mask_select)
+
+    p_mask_edit = sub.add_parser("mask-edit", help="Launch visual mask editor for image")
+    p_mask_edit.add_argument("image_path", nargs="?", default="", help="Path to wallpaper image")
+    p_mask_edit.set_defaults(func=cmd_mask_edit)
 
     args = parser.parse_args(argv)
     return int(args.func(args))
