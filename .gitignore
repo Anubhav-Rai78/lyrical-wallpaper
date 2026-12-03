@@ -5,5 +5,9 @@ __pycache__/
 *.vtt
 *.srt
 *.json
+!spikes/*.json.example
+spikes/results.json
+spikes/romanization-results.json
+spikes/yt-dlp-venv/
 cookies*
 .cache/
