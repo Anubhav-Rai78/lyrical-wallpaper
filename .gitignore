@@ -1,0 +1,9 @@
+# Local feasibility environment and generated/private data
+.feasibility-venv/
+__pycache__/
+*.lrc
+*.vtt
+*.srt
+*.json
+cookies*
+.cache/
