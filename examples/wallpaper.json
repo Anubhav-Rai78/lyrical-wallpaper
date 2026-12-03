@@ -1,43 +1,57 @@
 {
-  "imagePath": "/home/anubhav/Pictures/Camera/white border.png",
-  "fillMode": "preserveAspectCrop",
-  "lyricZone": {
-    "x": 0.43,
-    "y": 0.02,
-    "width": 0.50,
-    "height": 0.54,
-    "centerX": 0.68,
-    "centerY": 0.29,
-    "tilt": -6,
-    "numberOfLines": 11,
-    "minScale": 0.25,
-    "maxScale": 1.1,
-    "scrollDirection": "up",
-    "textColor": "#1a1a1a"
-  },
-  "obstacles": {
-    "posters": [
-      { "x": 0.29, "y": 0.0, "width": 0.25, "height": 0.22 }
-    ],
-    "head": { "x": 0.46, "y": 0.52, "width": 0.11, "height": 0.18 }
-  },
-  "leftStrip": {
-    "x": 0.0,
-    "y": 0.0,
-    "width": 0.085,
-    "height": 1.0,
-    "style": "equalizer"
-  },
-  "rightStrip": {
-    "x": 0.915,
-    "y": 0.0,
-    "width": 0.085,
-    "height": 1.0,
-    "style": "ticker"
-  },
-  "fontFamily": "Inter",
-  "state": "LIVE",
-  "privacyMode": false,
-  "pauseOnBattery": true,
-  "pauseOnFullscreen": true
+    "imagePath": "/home/anubhav/Pictures/Camera/white border.png",
+    "fillMode": "preserveAspectCrop",
+    "lyricZone": {
+        "x": 0.54,
+        "y": 0.03,
+        "width": 0.44,
+        "height": 0.51,
+        "centerX": 0.72,
+        "centerY": 0.275,
+        "tilt": -6,
+        "numberOfLines": 11,
+        "scrollDirection": "up",
+        "textColor": "#141414",
+        "F0": 46,
+        "r": 0.82,
+        "o_base": 1.0,
+        "pitchCoeff": 1.18,
+        "fontWeight": 500,
+        "maxRightEdge": 0.895
+    },
+    "obstacles": {
+        "posters": [
+            {
+                "x": 0.29,
+                "y": 0.0,
+                "width": 0.25,
+                "height": 0.22
+            }
+        ],
+        "head": {
+            "x": 0.46,
+            "y": 0.52,
+            "width": 0.11,
+            "height": 0.18
+        }
+    },
+    "leftStrip": {
+        "x": 0.0,
+        "y": 0.0,
+        "width": 0.085,
+        "height": 1.0,
+        "style": "equalizer"
+    },
+    "rightStrip": {
+        "x": 0.915,
+        "y": 0.0,
+        "width": 0.085,
+        "height": 1.0,
+        "style": "ticker"
+    },
+    "fontFamily": "Inter",
+    "state": "LIVE",
+    "privacyMode": false,
+    "pauseOnBattery": true,
+    "pauseOnFullscreen": true
 }

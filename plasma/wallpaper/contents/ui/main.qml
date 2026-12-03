@@ -1,58 +1,66 @@
 /*
- * LyricWall live synced-lyrics wallpaper (Phase 5 - Layout Feedback)
+ * LyricWall live synced-lyrics wallpaper (Layout Fix 5 - Single Line Enforcement & Strict Bounds)
  * License: GPL-3.0-or-later
  */
 import QtQuick
+import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 
 WallpaperItem {
     id: root
 
     readonly property var fakeLyrics: [
-        { t: 0.0, text: "System boot sequence initialized..." },
-        { t: 3.0, text: "LyricWall background daemon active." },
-        { t: 6.0, text: "Loading quantum resonance filters..." },
-        { t: 9.0, text: "Tracing velocity across digital horizons." },
-        { t: 12.0, text: "Neon pulse echoing through the glass." },
-        { t: 15.0, text: "When the silence speaks louder than code," },
-        { t: 18.0, text: "We find the rhythm in the static." },
-        { t: 21.0, text: "Harder, better, faster, stronger flows." },
-        { t: 24.0, text: "Shifting colors in the spectrum of time." },
-        { t: 27.0, text: "Aethelgard whispers through the pine." },
-        { t: 30.0, text: "Tracing constellations on the screen." },
-        { t: 33.0, text: "Breathe in the synthetic atmosphere." },
-        { t: 36.0, text: "Every pixel aligned with intention." },
-        { t: 39.0, text: "Memory addresses flowing like rivers." },
-        { t: 42.0, text: "Subtle vibrations in the hardware core." },
-        { t: 45.0, text: "Dancing shadows of the white border." },
-        { t: 48.0, text: "Unbounded freedom in the open workspace." },
-        { t: 51.0, text: "Translating ancient scripts to modern light." },
-        { t: 54.0, text: "Harmonizing frequency with emotion." },
-        { t: 57.0, text: "The horizon extends beyond the frame." },
-        { t: 60.0, text: "Infinite recursion of gentle motion." },
-        { t: 63.0, text: "Quiet moments before the next build." },
-        { t: 66.0, text: "Empowered by local intelligence." },
-        { t: 69.0, text: "Anchored firmly in the present moment." },
-        { t: 72.0, text: "Resonant waves across the virtual plain." },
-        { t: 75.0, text: "Patience is the currency of creation." },
-        { t: 78.0, text: "Guiding light through complex logic." },
-        { t: 81.0, text: "Seamless transition from thought to text." },
-        { t: 84.0, text: "All systems operating at peak harmony." },
-        { t: 87.0, text: "LyricWall Phase 5 preview complete." }
+        { t: 0.0, text: "System boot." },
+        { t: 3.0, text: "Daemon active." },
+        { t: 6.0, text: "Loading quantum audio resonance filters across internal network." },
+        { t: 9.0, text: "Tracing velocity." },
+        { t: 12.0, text: "Neon pulse echoing through the glass window." },
+        { t: 15.0, text: "Silence speaks." },
+        { t: 18.0, text: "Rhythm in static." },
+        { t: 21.0, text: "Harder better faster stronger digital flows across matrix architecture." },
+        { t: 24.0, text: "Shifting colors." },
+        { t: 27.0, text: "Aethelgard whispers softly through ancient evergreen pine forest." },
+        { t: 30.0, text: "Tracing stars." },
+        { t: 33.0, text: "Synthetic air." },
+        { t: 36.0, text: "Every single pixel aligned with deep intention and extreme focus." },
+        { t: 39.0, text: "Memory flows." },
+        { t: 42.0, text: "Subtle vibrations resonating in hardware core processor." },
+        { t: 45.0, text: "Dancing shadows." },
+        { t: 48.0, text: "Unbounded freedom within the open workspace environment." },
+        { t: 51.0, text: "Translating scripts." },
+        { t: 54.0, text: "Harmonizing frequency with pure emotion and melodic resonance." },
+        { t: 57.0, text: "Horizon extends." },
+        { t: 60.0, text: "Infinite motion." },
+        { t: 63.0, text: "Quiet moments before the next build starts." },
+        { t: 66.0, text: "Local intelligence." },
+        { t: 69.0, text: "Anchored firmly." },
+        { t: 72.0, text: "Resonant waves propagating across virtual plain." },
+        { t: 75.0, text: "Patience is creation." },
+        { t: 78.0, text: "Guiding light." },
+        { t: 81.0, text: "Seamless transition." },
+        { t: 84.0, text: "All systems operating at peak harmony today." },
+        { t: 87.0, text: "Layout Fix 5 complete." }
     ]
 
     property real playbackTime: 0.0
     property string wallpaperState: "LIVE"
     property bool privacyMode: false
     property string fontFamily: "Inter"
-    property string textColor: "#1a1a1a"
+    property string textColor: "#141414"
     property bool debugOverlay: false
+    property bool useABCDFixture: false
+    property string testModeVariant: ""
+    property real scrollProgress: 1.0
+
+    readonly property var baseLadder: [44, 34, 27, 22, 18, 15, 12]
+    readonly property var opacityLadder: [1.00, 0.78, 0.60, 0.45, 0.33, 0.22, 0.00]
+    readonly property int fontWeightVal: 500
 
     Timer {
         id: lyricTimer
         interval: 100
-        running: wallpaperState === "LIVE" && !privacyMode
         repeat: true
+        running: scrollProgress >= 1.0 && testModeVariant === ""
         onTriggered: {
             playbackTime += 0.1
             if (playbackTime > 90.0) {
@@ -62,6 +70,11 @@ WallpaperItem {
     }
 
     function getActiveIndex() {
+        if (testModeVariant === "short_active") return 5;
+        if (testModeVariant === "long_active") return 7;
+        if (testModeVariant === "start_settled") return 0;
+        if (testModeVariant === "end_settled") return fakeLyrics.length - 1;
+        if (testModeVariant === "transition") return 5;
         var idx = 0
         for (var i = 0; i < fakeLyrics.length; i++) {
             if (playbackTime >= fakeLyrics[i].t) {
@@ -73,26 +86,56 @@ WallpaperItem {
         return idx
     }
 
-    property int currentIndex: getActiveIndex()
+    property int activeIndex: getActiveIndex()
+    property int oldActiveIndex: testModeVariant === "transition" ? 4 : activeIndex
+
+    onActiveIndexChanged: {
+        if (activeIndex !== oldActiveIndex) {
+            var delta = Math.abs(activeIndex - oldActiveIndex)
+            anim.duration = (delta > 1) ? 250 : 380
+            scrollProgress = 0.0
+            anim.restart()
+        }
+    }
+
+    onScrollProgressChanged: {
+        lyricColumnContainer.updateLayout()
+    }
+
+    NumberAnimation {
+        id: anim
+        target: root
+        property: "scrollProgress"
+        from: 0.0
+        to: 1.0
+        duration: 380
+        easing.type: Easing.OutCubic
+        running: testModeVariant !== "transition"
+        onRunningChanged: {
+            if (!running) {
+                root.oldActiveIndex = root.activeIndex
+                scrollProgress = 1.0
+                lyricColumnContainer.updateLayout()
+            }
+        }
+    }
 
     Rectangle {
         id: bgContainer
         anchors.fill: parent
-        color: privacyMode || wallpaperState === "PRIVACY" ? "#090d16" : "#ffffff"
+        color: root.privacyMode || wallpaperState === "PRIVACY" ? "#090d16" : "#ffffff"
 
         Image {
             id: wallpaperImage
             anchors.fill: parent
-            source: (privacyMode || wallpaperState === "PRIVACY") ? "" : "file:///home/anubhav/Pictures/Camera/white border.png"
+            source: (root.privacyMode || wallpaperState === "PRIVACY") ? "" : "file:///home/anubhav/Pictures/Camera/white border.png"
             fillMode: Image.PreserveAspectCrop
-            visible: !privacyMode && wallpaperState !== "PRIVACY"
         }
 
         Rectangle {
             anchors.fill: parent
             color: "#000000"
-            opacity: privacyMode || wallpaperState === "PRIVACY" ? 0.95 : 0.0
-            Behavior on opacity { NumberAnimation { duration: 500 } }
+            opacity: root.privacyMode || wallpaperState === "PRIVACY" ? 0.95 : 0.0
         }
     }
 
@@ -102,7 +145,6 @@ WallpaperItem {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: parent.width * 0.085
-        visible: wallpaperState === "LIVE" && !privacyMode
 
         Column {
             anchors.centerIn: parent
@@ -115,7 +157,6 @@ WallpaperItem {
                     color: "#0284c7"
                     opacity: 0.8
                     radius: 1.5
-                    Behavior on height { SpringAnimation { spring: 3.0; damping: 0.4 } }
                 }
             }
         }
@@ -127,7 +168,6 @@ WallpaperItem {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: parent.width * 0.085
-        visible: wallpaperState === "LIVE" && !privacyMode
 
         Column {
             anchors.centerIn: parent
@@ -135,11 +175,11 @@ WallpaperItem {
             Repeater {
                 model: 5
                 Text {
-                    text: "0" + (currentIndex + index + 1)
+                    text: "0" + (index + 1)
                     color: index === 0 ? "#0f172a" : "#64748b"
                     font.family: fontFamily
                     font.pixelSize: index === 0 ? 13 : 10
-                    font.bold: index === 0
+                    font.weight: index === 0 ? Font.Bold : Font.Normal
                 }
             }
         }
@@ -147,11 +187,10 @@ WallpaperItem {
 
     Item {
         id: lyricColumnContainer
-        x: parent.width * 0.43
+        x: parent.width * 0.545
         y: parent.height * 0.02
-        width: parent.width * 0.50
-        height: parent.height * 0.54
-        visible: wallpaperState === "LIVE" && !privacyMode
+        width: parent.width * 0.35
+        height: parent.height * 0.52
 
         transform: Rotation {
             origin.x: lyricColumnContainer.width / 2
@@ -159,59 +198,142 @@ WallpaperItem {
             angle: -6
         }
 
-        property real scrollOffset: currentIndex
+        TextMetrics {
+            id: measurer
+            font.family: root.fontFamily
+            font.weight: root.fontWeightVal
+        }
 
-        Behavior on scrollOffset {
-            SpringAnimation {
-                spring: 4.0
-                damping: 0.65
+        function computeSettled(a) {
+            var items = []
+            var usableW = root.width * 0.35
+            var pxSlots = []
+
+            for (var slot = 0; slot < 13; slot++) {
+                var k = slot - 6
+                var absK = Math.min(6, Math.abs(k))
+                var basePx = baseLadder[absK]
+                var lyricIdx = a + k
+                var rawText = root.useABCDFixture ? "ABCD ABCD ABCD ABCD ABCD ABCD" : (lyricIdx >= 0 && lyricIdx < root.fakeLyrics.length ? root.fakeLyrics[lyricIdx].text : "")
+                measurer.font.pixelSize = basePx
+                measurer.text = rawText
+                var wNat = measurer.width
+                var pxVal = (wNat <= usableW) ? basePx : Math.max(12, Math.floor(basePx * (usableW / wNat)))
+                pxSlots.push({
+                    text: rawText,
+                    px: pxVal,
+                    valid: (lyricIdx >= 0 && lyricIdx < root.fakeLyrics.length) || root.useABCDFixture
+                })
+            }
+
+            // Outward taper enforcement
+            for (var k = -1; k >= -6; k--) {
+                var slot = k + 6
+                var nextSlot = slot + 1
+                pxSlots[slot].px = Math.min(pxSlots[slot].px, Math.max(12, Math.floor(pxSlots[nextSlot].px * 0.92)))
+            }
+            for (var k = 1; k <= 6; k++) {
+                var slot = k + 6
+                var prevSlot = slot - 1
+                pxSlots[slot].px = Math.min(pxSlots[slot].px, Math.max(12, Math.floor(pxSlots[prevSlot].px * 0.92)))
+            }
+
+            var heights = []
+            for (var slot = 0; slot < 13; slot++) {
+                heights.push(1.22 * pxSlots[slot].px)
+            }
+
+            var yCenter = root.height * 0.275 - lyricColumnContainer.y
+            var centerYs = new Array(13)
+            centerYs[6] = yCenter
+
+            var curY = yCenter
+            for (var k = 0; k < 6; k++) {
+                var slotK = 6 + k
+                var slotNext = 6 + k + 1
+                var px1 = pxSlots[slotK].px
+                var px2 = pxSlots[slotNext].px
+                var gap = 0.34 * Math.min(px1, px2)
+                curY += (heights[slotK] / 2) + gap + (heights[slotNext] / 2)
+                centerYs[slotNext] = curY
+            }
+
+            curY = yCenter
+            for (var k = 0; k > -6; k--) {
+                var slotK = 6 + k
+                var slotPrev = 6 + k - 1
+                var px1 = pxSlots[slotK].px
+                var px2 = pxSlots[slotPrev].px
+                var gap = 0.34 * Math.min(px1, px2)
+                curY -= (heights[slotK] / 2) + gap + (heights[slotPrev] / 2)
+                centerYs[slotPrev] = curY
+            }
+
+            for (var slot = 0; slot < 13; slot++) {
+                var k = slot - 6
+                var absK = Math.min(6, Math.abs(k))
+                var opVal = opacityLadder[absK]
+                var topY = centerYs[slot] - (heights[slot] / 2)
+                items.push({
+                    y: topY,
+                    pixelSize: pxSlots[slot].px,
+                    opacity: opVal,
+                    text: pxSlots[slot].text,
+                    valid: pxSlots[slot].valid
+                })
+            }
+            return items
+        }
+
+        function updateLayout() {
+            var a0 = root.oldActiveIndex
+            var a1 = root.activeIndex
+            var p = root.scrollProgress
+
+            var L0 = computeSettled(a0)
+            var L1 = computeSettled(a1)
+
+            for (var i = 0; i < lineRepeater.count; i++) {
+                var item = lineRepeater.itemAt(i)
+                if (!item) continue
+                var item0 = L0[i]
+                var item1 = L1[i]
+
+                item.y = item0.y + (item1.y - item0.y) * p
+                item.pixelSizeVal = item0.pixelSize + (item1.pixelSize - item0.pixelSize) * p
+                item.opacityVal = item0.opacity + (item1.opacity - item0.opacity) * p
+                item.textVal = item1.text
+                item.validVal = item1.valid
             }
         }
 
-        Item {
-            anchors.fill: parent
+        Repeater {
+            id: lineRepeater
+            model: 13
+            delegate: Text {
+                property real pixelSizeVal: 12
+                property real opacityVal: 0.0
+                property string textVal: ""
+                property bool validVal: false
 
-            Repeater {
-                model: 11
-                delegate: Item {
-                    id: slotItem
-                    required property int index
-
-                    readonly property real distanceFromMiddle: (index - 5) + (lyricColumnContainer.scrollOffset - Math.floor(lyricColumnContainer.scrollOffset))
-                    readonly property int targetIndex: Math.floor(lyricColumnContainer.scrollOffset) + (index - 5)
-                    readonly property bool isValid: targetIndex >= 0 && targetIndex < root.fakeLyrics.length
-
-                    width: parent.width
-                    height: 36
-                    y: (parent.height / 2) + ((index - 5) * 38) - 18
-
-                    readonly property real curveFactor: Math.max(0.0, Math.cos(distanceFromMiddle * 0.28 * Math.PI))
-                    
-                    scale: isValid ? (0.25 + (0.85 * curveFactor)) : 0.2
-                    opacity: isValid ? (0.15 + (0.85 * curveFactor)) : 0.0
-
-                    Behavior on scale {
-                        SpringAnimation { spring: 4.0; damping: 0.7 }
-                    }
-                    Behavior on opacity {
-                        NumberAnimation { duration: 150 }
-                    }
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: isValid ? root.fakeLyrics[targetIndex].text : ""
-                        color: root.textColor
-                        font.family: root.fontFamily
-                        font.pixelSize: 24
-                        font.bold: Math.abs(distanceFromMiddle) < 0.5
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.WordWrap
-                        maximumLineCount: 2
-                        elide: Text.ElideRight
-                        width: parent.width * 0.9
-                    }
-                }
+                anchors.horizontalCenter: parent.horizontalCenter
+                y: 0
+                width: parent.width
+                text: textVal
+                color: root.textColor
+                font.family: root.fontFamily
+                font.pixelSize: pixelSizeVal
+                font.weight: root.fontWeightVal
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.NoWrap
+                maximumLineCount: 1
+                elide: Text.ElideNone
+                opacity: validVal ? opacityVal : 0.0
             }
+        }
+
+        Component.onCompleted: {
+            updateLayout()
         }
     }
 
@@ -220,15 +342,15 @@ WallpaperItem {
         visible: debugOverlay
 
         Rectangle {
-            x: parent.width * 0.43
+            x: parent.width * 0.545
             y: parent.height * 0.02
-            width: parent.width * 0.50
-            height: parent.height * 0.54
+            width: parent.width * 0.35
+            height: parent.height * 0.52
             color: "transparent"
             border.color: "#ef4444"
             border.width: 2
             Text {
-                text: "Text Column (tilted -6°)"
+                text: "Text Column (tilted -6°, center X:0.72, width:0.35, right edge:0.895)"
                 color: "#ef4444"
                 font.pixelSize: 12
             }
@@ -243,11 +365,6 @@ WallpaperItem {
             opacity: 0.3
             border.color: "#d97706"
             border.width: 2
-            Text {
-                text: "Posters Obstacle"
-                color: "#b45309"
-                font.pixelSize: 12
-            }
         }
 
         Rectangle {
@@ -259,22 +376,6 @@ WallpaperItem {
             opacity: 0.3
             border.color: "#059669"
             border.width: 2
-            Text {
-                text: "Head Obstacle"
-                color: "#047857"
-                font.pixelSize: 12
-            }
         }
-    }
-
-    Text {
-        anchors.bottom: parent.bottom
-        anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottomMargin: 32
-        text: wallpaperState === "STATIC" ? "LyricWall [STATIC MODE]" : (privacyMode || wallpaperState === "PRIVACY" ? "LyricWall [PRIVACY MODE]" : "")
-        color: "#64748b"
-        font.family: fontFamily
-        font.pixelSize: 13
-        visible: wallpaperState !== "LIVE" || privacyMode
     }
 }
