@@ -1,4 +1,4 @@
-"""Link-anchored lyric & caption resolver (Video Captions -> Audio Fingerprint -> Local Whisper ASR)."""
+"""Combined link-anchored resolver: YTMusic ID -> Native Captions -> Shazam Audio -> Whisper ASR."""
 from __future__ import annotations
 
 import argparse
@@ -11,6 +11,7 @@ from lyricwalld.metadata import extract_artist_track
 from lyricwalld.validation import validate_candidate
 from lyricwalld.providers.lrclib import LRCLIBProvider
 from lyricwalld.providers.syncedlyrics_provider import SyncedLyricsProvider
+from lyricwalld.providers.ytmusic import YTMusicProvider
 from lyricwalld.providers.yt_transcript_api import YTTranscriptAPIProvider
 from lyricwalld.providers.ytcaptions import YTCaptionsProvider
 from lyricwalld.providers.shazam_fingerprint import ShazamFingerprintProvider
@@ -44,8 +45,8 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
         SyncedLyricsProvider(timeout=config.get("timeout_seconds", 6), delay=0.35),
     ]
 
-    # Strict video-anchored pipeline: never guesses from unverified YouTube titles first
     providers = [
+        YTMusicProvider(),
         YTTranscriptAPIProvider(),
         YTCaptionsProvider(),
         ShazamFingerprintProvider(),
@@ -69,7 +70,9 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
     for prov in providers:
         res = None
         try:
-            if isinstance(prov, ShazamFingerprintProvider):
+            if isinstance(prov, YTMusicProvider):
+                res = prov.fetch_by_video_id(video_url, duration, lrc_sub_providers)
+            elif isinstance(prov, ShazamFingerprintProvider):
                 res = prov.identify_and_fetch(video_url, duration, lrc_sub_providers)
             else:
                 res = prov.fetch_video(video_url, title=title)
