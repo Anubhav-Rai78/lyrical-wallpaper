@@ -138,3 +138,12 @@ def audit_playlist(source: str | None = None, prune: bool = False) -> int:
         print(f"\n[prune] Removed {len(items_to_remove)} track(s) from YouTube playlist {pl_id}.")
 
     return 0
+
+
+if __name__ == "__main__":
+    import argparse
+    p = argparse.ArgumentParser(description="Audit playlist lyrics")
+    p.add_argument("url", nargs="?", default="", help="Playlist URL")
+    p.add_argument("--prune", action="store_true", help="Remove missing tracks from YouTube playlist")
+    a = p.parse_args()
+    raise SystemExit(audit_playlist(a.url or None, prune=a.prune))
