@@ -64,3 +64,16 @@ def load_overrides() -> dict[str, dict[str, str]]:
         except Exception:
             pass
     return {}
+
+
+def save_config(updates: dict[str, Any]) -> dict[str, Any]:
+    cfg_dir = get_config_dir()
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    json_cfg = cfg_dir / "config.json"
+    config = load_config()
+    config.update(updates)
+    try:
+        json_cfg.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return config

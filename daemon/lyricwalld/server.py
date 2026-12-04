@@ -1,27 +1,25 @@
 """Localhost WebSocket snapshot server."""
 from __future__ import annotations
-import os
 
 import asyncio
 import json
 import logging
+import os
 import secrets
-from pathlib import Path
 from typing import Any
+
 import websockets
-from lyricwalld.config import get_config_dir
-from lyricwalld.player import MPVPlayer
+
+from lyricwalld.config import get_runtime_dir
 from lyricwalld.http_api import LocalHttpApiServer
-
-logger = logging.getLogger("lyricwalld.server")
-
-from lyricwalld.config import get_config_dir, get_runtime_dir
 from lyricwalld.player import MPVPlayer
 
 logger = logging.getLogger("lyricwalld.server")
+
 
 def get_or_create_token() -> str:
     runtime_dir = get_runtime_dir()
+    runtime_dir.mkdir(parents=True, exist_ok=True)
     try:
         os.chmod(runtime_dir, 0o700)
     except Exception:
@@ -36,11 +34,6 @@ def get_or_create_token() -> str:
         except Exception:
             pass
     token = secrets.token_hex(16)
-    if token_file.exists():
-        try:
-            token_file.unlink()
-        except Exception:
-            pass
     old_umask = os.umask(0o077)
     try:
         fd = os.open(str(token_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -54,6 +47,7 @@ def get_or_create_token() -> str:
         pass
     return token
 
+
 class WebSocketSnapshotServer:
     def __init__(self, player: MPVPlayer, host: str = "127.0.0.1", port: int = 8765) -> None:
         self.player = player
@@ -65,13 +59,73 @@ class WebSocketSnapshotServer:
         self._task = None
         self.http_api = LocalHttpApiServer(player, self.token)
 
+    def build_snapshot(self) -> dict[str, Any]:
+        status = self.player.get_status()
+        privacy = bool(getattr(self.player, "privacy_mode", False))
+        queue = list(getattr(self.player, "queue", []))
+        active_index = int(getattr(self.player, "current_index", 0))
+        active_track = queue[active_index] if 0 <= active_index < len(queue) else {}
+
+        title = "" if privacy else (status.get("media_title") or active_track.get("title") or "")
+        artist = "" if privacy else (active_track.get("artist") or "")
+        lines = [] if privacy else list(getattr(self.player, "current_lines", []))
+        safe_queue = (
+            [{"index": i, "title": "[Redacted]", "artist": "", "lyric_mode": "plain"} for i in range(len(queue))]
+            if privacy
+            else queue
+        )
+        position_ms = float(getattr(self.player, "position_ms", status.get("time_pos", 0.0) * 1000.0))
+        duration_ms = float(getattr(self.player, "duration_ms", status.get("duration", 0.0) * 1000.0))
+        playing = False if privacy else bool(getattr(self.player, "playing", status.get("state") == "playing"))
+        paused = bool(getattr(self.player, "paused", status.get("paused", False)))
+        lyric_mode = "plain" if privacy else str(active_track.get("lyric_mode") or ("synced" if lines else "plain"))
+
+        return {
+            "type": "state_snapshot",
+            "status": {
+                "state": "playing" if playing else "stopped",
+                "time_pos": position_ms / 1000.0,
+                "duration": duration_ms / 1000.0,
+                "media_title": title,
+                "filename": "" if privacy else status.get("filename", ""),
+                "paused": paused,
+                "volume": 0.0 if privacy else status.get("volume", 100.0),
+            },
+            "title": title,
+            "artist": artist,
+            "privacy_mode": privacy,
+            "script_mode": getattr(self.player, "script_mode", "romanized"),
+            "audio_enabled": bool(getattr(self.player, "audio_enabled", False)),
+            "auto_next": bool(getattr(self.player, "auto_next", True)),
+            "position": position_ms / 1000.0,
+            "position_ms": position_ms,
+            "duration_ms": duration_ms,
+            "lines": lines,
+            "queue": safe_queue,
+            "active_index": active_index,
+            "playing": playing,
+            "paused": paused,
+            "mode": lyric_mode,
+            "lyric_mode": lyric_mode,
+            "error": getattr(self.player, "last_error", ""),
+        }
+
+    async def broadcast_now(self) -> None:
+        snapshot = self.build_snapshot()
+        payload = json.dumps(snapshot, ensure_ascii=False)
+        if self.clients:
+            await asyncio.gather(*(c.send(payload) for c in list(self.clients)), return_exceptions=True)
+        await self.http_api.broadcast_sse(snapshot)
+
     async def register(self, websocket: Any) -> bool:
         try:
-            path = getattr(websocket, "path", "") or getattr(websocket, "request", None) and getattr(websocket.request, "path", "") or ""
-            authenticated = False
-            if f"token={self.token}" in str(path):
-                authenticated = True
-            else:
+            path = (
+                getattr(websocket, "path", "")
+                or (getattr(websocket, "request", None) and getattr(websocket.request, "path", ""))
+                or ""
+            )
+            authenticated = f"token={self.token}" in str(path)
+            if not authenticated:
                 try:
                     msg = await asyncio.wait_for(websocket.recv(), timeout=2.0)
                     data = json.loads(msg)
@@ -88,7 +142,7 @@ class WebSocketSnapshotServer:
                 return False
 
             self.clients.add(websocket)
-            logger.info("WebSocket client connected")
+            await websocket.send(json.dumps(self.build_snapshot(), ensure_ascii=False))
             return True
         except Exception as exc:
             logger.error("Error during websocket registration: %s", exc)
@@ -96,7 +150,6 @@ class WebSocketSnapshotServer:
 
     async def unregister(self, websocket: Any) -> None:
         self.clients.discard(websocket)
-        logger.info("WebSocket client disconnected")
 
     async def handler(self, websocket: Any) -> None:
         if not await self.register(websocket):
@@ -105,20 +158,20 @@ class WebSocketSnapshotServer:
             async for message in websocket:
                 try:
                     data = json.loads(message)
-                    action = data.get("action")
-                    if action == "pause":
-                        self.player.pause()
-                    
-                    elif action == "play":
+                    action = data.get("action") or data.get("cmd")
+                    if action == "play":
                         self.player.play()
                     elif action == "pause":
                         self.player.pause()
                     elif action == "toggle":
-                        self.player.pause()
+                        if getattr(self.player, "playing", False) and not getattr(self.player, "paused", False):
+                            self.player.pause()
+                        else:
+                            self.player.play()
                     elif action == "next":
-                        self.player.next_track()
+                        await asyncio.to_thread(self.player.next_track)
                     elif action == "prev":
-                        self.player.prev_track()
+                        await asyncio.to_thread(self.player.prev_track)
                     elif action == "seek":
                         pos = data.get("position_ms")
                         if pos is not None:
@@ -126,87 +179,90 @@ class WebSocketSnapshotServer:
                         elif data.get("position") is not None:
                             self.player.seek(float(data["position"]))
                     elif action == "privacy":
-                        priv = data.get("privacy")
+                        priv = data.get("privacy") if "privacy" in data else data.get("enabled")
                         if priv is not None:
                             self.player.set_privacy(bool(priv))
                         else:
                             self.player.toggle_privacy()
                     elif action in ("script_mode", "script"):
                         mode_arg = data.get("mode") or data.get("script_mode")
-                        if mode_arg:
-                            if mode_arg.lower() == "toggle":
-                                self.player.toggle_script_mode()
-                            else:
-                                self.player.set_script_mode(mode_arg)
+                        if mode_arg and mode_arg.lower() != "toggle":
+                            self.player.set_script_mode(mode_arg)
                         else:
                             self.player.toggle_script_mode()
-
                     elif action in ("load_playlist", "playlist"):
                         source = data.get("source") or data.get("url")
                         if source and hasattr(self.player, "load_playlist"):
-                            self.player.load_playlist(source)
+                            await asyncio.to_thread(self.player.load_playlist, str(source))
                     elif action == "play_index":
                         idx = data.get("index")
                         if idx is not None and hasattr(self.player, "play_index"):
-                            self.player.play_index(int(idx))
+                            await asyncio.to_thread(self.player.play_index, int(idx))
                     elif action == "resolve_all":
                         if hasattr(self.player, "resolve_all"):
-                            self.player.resolve_all()
+                            await asyncio.to_thread(self.player.resolve_all)
                     elif action in ("set_romanizer", "romanizer"):
                         backend = data.get("backend") or data.get("mode")
                         if backend and hasattr(self.player, "set_romanizer"):
                             self.player.set_romanizer(backend)
+                    elif action in ("set_audio", "audio"):
+                        enabled = data.get("enabled")
+                        if enabled is not None:
+                            self.player.set_audio(bool(enabled))
+                    elif action == "auto_next":
+                        enabled = data.get("enabled")
+                        if enabled is not None and hasattr(self.player, "set_auto_next"):
+                            self.player.set_auto_next(bool(enabled))
                     elif action == "stop":
                         self.player.stop()
-                except Exception:
-                    pass
+                    await self.broadcast_now()
+                except Exception as exc:
+                    logger.warning("Command error: %s", exc)
         except Exception:
             pass
         finally:
             await self.unregister(websocket)
 
-
     async def broadcast_loop(self) -> None:
         while True:
             try:
                 if self.clients:
-                    status = self.player.get_status()
-                    if getattr(self.player, "privacy_mode", False):
-                        status = {
-                            "state": "playing" if self.player.is_running() else "stopped",
-                            "time_pos": 0.0,
-                            "duration": 0.0,
-                            "media_title": "",
-                            "filename": "",
-                            "paused": False,
-                            "volume": 0.0,
-                        }
-                    script_mode = getattr(self.player, "script_mode", "romanized")
-                    snapshot = {
-                        "type": "state_snapshot",
-                        "status": status,
-                        "privacy_mode": getattr(self.player, "privacy_mode", False),
-                        "script_mode": script_mode,
-                        "playing": False if getattr(self.player, "privacy_mode", False) else (status.get("state") == "playing"),
-                        "paused": status.get("paused", False),
-                        "mode": "plain" if getattr(self.player, "privacy_mode", False) else "synced",
-                    }
-                    payload = json.dumps(snapshot, ensure_ascii=False)
-                    webs = list(self.clients)
-                    if webs:
-                        await asyncio.gather(
-                            *[client.send(payload) for client in webs],
-                            return_exceptions=True
-                        )
-                    await self.http_api.broadcast_sse(snapshot)
+                    await self.broadcast_now()
             except Exception as exc:
                 logger.error("Error in broadcast loop: %s", exc)
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.35)
+
+    def _write_secure_file(self, path, content: str) -> None:
+        old_umask = os.umask(0o077)
+        try:
+            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.write(fd, content.encode("utf-8"))
+            os.close(fd)
+        finally:
+            os.umask(old_umask)
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
 
     async def start(self) -> None:
         logger.info("Starting WebSocket server on ws://%s:%d", self.host, self.port)
         self._server = await websockets.serve(self.handler, self.host, self.port)
         await self.http_api.start()
+
+        runtime_dir = get_runtime_dir()
+        runtime_dir.mkdir(parents=True, exist_ok=True)
+        http_port = getattr(self.http_api, "port", 8766)
+        self._write_secure_file(
+            runtime_dir / "ws.json",
+            json.dumps({"ws_port": self.port, "http_port": http_port}, indent=2),
+        )
+        from lyricwalld.config import load_config
+        wp_img = load_config().get("wallpaper_image_path", "/home/anubhav/Pictures/Camera/white border.png")
+        self._write_secure_file(
+            runtime_dir / "runtime.ini",
+            f"[General]\ntoken={self.token}\nwsPort={self.port}\nhttpPort={http_port}\nwallpaperImage={wp_img}\n",
+        )
         self._task = asyncio.create_task(self.broadcast_loop())
 
     async def stop(self) -> None:
@@ -216,4 +272,10 @@ class WebSocketSnapshotServer:
             self._server.close()
             await self._server.wait_closed()
         await self.http_api.stop()
-        logger.info("WebSocket & HTTP API server stopped.")
+        for name in ("ws.json", "runtime.ini"):
+            try:
+                p = get_runtime_dir() / name
+                if p.exists():
+                    p.unlink()
+            except Exception:
+                pass

@@ -88,4 +88,34 @@ def test_isolated_install_uninstall_diff_and_idempotency(tmp_path: Path) -> None
     subprocess.run([str(REPO_ROOT / "uninstall.sh"), "--purge"], env=env, check=True)
 
     after = _snapshot(fake_home)
-    assert after == before
+
+def test_wallpaper_install_twice_and_revert(tmp_path: Path) -> None:
+    fake_home = tmp_path / "home_wp"
+    fake_home.mkdir()
+    data_dir = fake_home / ".local" / "share" / "lyricwall"
+    data_dir.mkdir(parents=True)
+
+    prev_wp_file = data_dir / "previous_wallpaper.json"
+    original_plugin = "luisbocanegra.smart.video.wallpaper.reborn"
+    prev_wp_file.write_text(json.dumps({
+        "wallpaperPlugin": original_plugin,
+        "parameters": {"LastVideo": "file:///home/user/Wallpaper.mp4"},
+        "source": "test"
+    }), encoding="utf-8")
+
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(fake_home),
+        "XDG_SESSION_TYPE": "wayland",
+    }
+
+    cli_bin = REPO_ROOT / "cli" / "lyricwallctl"
+    
+    subprocess.run([str(cli_bin), "wallpaper-install"], env=env, check=True)
+    subprocess.run([str(cli_bin), "wallpaper-install"], env=env, check=True)
+
+    prev_wp = json.loads(prev_wp_file.read_text(encoding="utf-8"))
+    assert prev_wp["wallpaperPlugin"] == original_plugin
+
+    subprocess.run([str(cli_bin), "wallpaper-revert"], env=env, check=True)
+

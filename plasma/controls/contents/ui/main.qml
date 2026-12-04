@@ -90,7 +90,7 @@ PlasmoidItem {
         { time_ms: 0, text: "System boot and initialization." },
         { time_ms: 5000, text: "Daemon listening on secure runtime socket." },
         { time_ms: 12000, text: "Neon pulse echoing through glass window." },
-        { time_ms: 20000, text: "Rhythm in static frequency modulation." },
+        { time_ms: 20000, text: "LyricWall Stream frequency modulation." },
         { time_ms: 30000, text: "Harmonizing digital flows across workspace." }
     ]
 

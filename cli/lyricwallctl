@@ -12,6 +12,18 @@ from pathlib import Path
 from typing import Any
 
 
+def _get_fallback_wallpaper() -> str:
+    paths_to_check = [
+        Path("/usr/share/plasma/wallpapers/luisbocanegra.smart.video.wallpaper.reborn"),
+        Path.home() / ".local" / "share" / "plasma" / "wallpapers" / "luisbocanegra.smart.video.wallpaper.reborn"
+    ]
+    for p in paths_to_check:
+        if p.exists():
+            return "luisbocanegra.smart.video.wallpaper.reborn"
+    return "org.kde.image"
+
+
+
 def _paths() -> dict[str, Path]:
     home = Path.home()
     xdg_data = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
@@ -50,8 +62,8 @@ def _restore_wallpaper(manifest: dict[str, Any], dry_run: bool) -> None:
         return
 
     plugin = prev.get("wallpaperPlugin")
-    if not plugin:
-        return
+    if not plugin or plugin == "com.lyricwall.wallpaper":
+        plugin = _get_fallback_wallpaper()
 
     # Only call live plasmashell D-Bus when uninstalling from the real matching HOME.
     home = Path.home()
@@ -229,9 +241,66 @@ def cmd_start(args: argparse.Namespace) -> int:
         sys.path.insert(0, str(daemon_dir))
     try:
         from lyricwalld.player import MPVPlayer
+        from lyricwalld.config import get_runtime_dir
+        import time
+        import urllib.request
+        import urllib.error
     except ImportError as exc:
-        print(f"[error] Cannot import MPVPlayer: {exc}", file=sys.stderr)
+        print(f"[error] Cannot import lyricwalld modules: {exc}", file=sys.stderr)
         return 1
+
+    runtime_dir = get_runtime_dir()
+    if not (runtime_dir / "ws.json").exists():
+        _run_quiet(["systemctl", "--user", "reset-failed", "lyricwalld.service"])
+        rc, _ = _run_quiet(["systemctl", "--user", "start", "lyricwalld.service"])
+        if rc != 0:
+            daemon_bin = Path.home() / ".local" / "share" / "lyricwall" / "venv" / "bin" / "lyricwalld"
+            if daemon_bin.exists():
+                subprocess.Popen([str(daemon_bin)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(25):
+            if (runtime_dir / "ws.json").exists() and (runtime_dir / "token").exists():
+                break
+            time.sleep(0.2)
+    if (runtime_dir / "ws.json").exists():
+        print("[ok] LyricWall daemon running.")
+    else:
+        print("[error] Failed to start LyricWall daemon.", file=sys.stderr)
+        return 1
+    player = MPVPlayer()
+
+    url = getattr(args, "url", None)
+    if url:
+        runtime_dir = get_runtime_dir()
+        ws_json = runtime_dir / "ws.json"
+        token_file = runtime_dir / "token"
+        http_port = 8766
+        token = ""
+        if token_file.exists():
+            try:
+                token = token_file.read_text(encoding="utf-8").strip()
+            except Exception:
+                pass
+        if ws_json.exists():
+            try:
+                wdata = json.loads(ws_json.read_text(encoding="utf-8"))
+                http_port = wdata.get("http_port", 8766)
+            except Exception:
+                pass
+
+        try:
+            req_data = json.dumps({"cmd": "load_playlist", "source": url}).encode("utf-8")
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{http_port}/v1/playlist",
+                data=req_data,
+                headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                print(f"[ok] Loaded playlist URL via daemon API: {url}")
+        except Exception as exc:
+            player.load_playlist(url)
+            print(f"[ok] Loaded playlist URL directly: {url}")
+    return 0
 
     player = MPVPlayer()
     initial_urls = [args.url] if getattr(args, "url", None) else None
@@ -251,6 +320,10 @@ def cmd_stop(_args: argparse.Namespace) -> int:
         from lyricwalld.player import MPVPlayer
     except ImportError:
         return 1
+    player = MPVPlayer()
+    player.stop()
+    print("[ok] LyricWall player/daemon stopped.")
+    return 0
     player = MPVPlayer()
     player.stop()
     print("[ok] LyricWall player/daemon stopped.")
@@ -290,7 +363,9 @@ def cmd_wallpaper_install(_args: argparse.Namespace) -> int:
     p["data_dir"].mkdir(parents=True, exist_ok=True)
     prev_wp_file = p["data_dir"] / "previous_wallpaper.json"
     
-    record = {"wallpaperPlugin": None, "parameters": {}, "source": None}
+    current_plugin = None
+    parameters = {}
+    source = None
     if os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
         try:
             raw = subprocess.check_output(
@@ -300,12 +375,42 @@ def cmd_wallpaper_install(_args: argparse.Namespace) -> int:
             import re
             m = re.search(r"'wallpaperPlugin': <'([^']+)'>", raw)
             if m:
-                record["wallpaperPlugin"] = m.group(1)
-                record["source"] = "dbus"
+                current_plugin = m.group(1)
+                source = "dbus"
         except Exception:
             pass
-    prev_wp_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
-    print(f"[ok] Saved current wallpaper state to {prev_wp_file}")
+
+    skip_overwrite = False
+    if current_plugin == "com.lyricwall.wallpaper":
+        skip_overwrite = True
+    elif prev_wp_file.exists():
+        try:
+            existing = json.loads(prev_wp_file.read_text(encoding="utf-8"))
+            if existing.get("wallpaperPlugin") == "com.lyricwall.wallpaper" and current_plugin == "com.lyricwall.wallpaper":
+                skip_overwrite = True
+        except Exception:
+            pass
+
+    if not skip_overwrite:
+        if not current_plugin or current_plugin == "com.lyricwall.wallpaper":
+            if prev_wp_file.exists():
+                try:
+                    existing = json.loads(prev_wp_file.read_text(encoding="utf-8"))
+                    ep = existing.get("wallpaperPlugin")
+                    if ep and ep != "com.lyricwall.wallpaper":
+                        skip_overwrite = True
+                except Exception:
+                    pass
+        if not skip_overwrite:
+            record = {"wallpaperPlugin": current_plugin, "parameters": parameters, "source": source}
+            if not record["wallpaperPlugin"] or record["wallpaperPlugin"] == "com.lyricwall.wallpaper":
+                record["wallpaperPlugin"] = _get_fallback_wallpaper()
+            prev_wp_file.write_text(json.dumps(record, indent=2), encoding="utf-8")
+            print(f"[ok] Saved current wallpaper state to {prev_wp_file}")
+        else:
+            print(f"[info] Preserving existing non-LyricWall previous wallpaper record.")
+    else:
+        print(f"[info] Currently active wallpaper is com.lyricwall.wallpaper; preserving existing previous_wallpaper record.")
 
     repo_root = Path(__file__).resolve().parent.parent
     pkg_src = repo_root / "plasma" / "wallpaper"
@@ -333,29 +438,104 @@ def cmd_wallpaper_revert(_args: argparse.Namespace) -> int:
     _restore_wallpaper(manifest, dry_run=False)
     return 0
 
-def cmd_status(_args: argparse.Namespace) -> int:
-    p = _paths()
-    installed = p["manifest"].exists()
-    print(f"Installed : {installed}")
-    if installed:
-        m = json.loads(p["manifest"].read_text(encoding="utf-8"))
-        print(f"Components: {', '.join(m.get('components', []))}")
-        print(f"Manifest  : {p['manifest']}")
-
+def cmd_seed_fallback(_args: argparse.Namespace) -> int:
     daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
     if str(daemon_dir) not in sys.path:
         sys.path.insert(0, str(daemon_dir))
     try:
-        from lyricwalld.player import MPVPlayer
-        player = MPVPlayer()
-        st = player.get_status()
-        print(f"Player    : {st.get('state', 'unknown')}")
-        if st.get('state') != 'stopped' and st.get('state') != 'idle':
-            print(f"  Title   : {st.get('media_title') or st.get('filename')}")
-            print(f"  Position: {st.get('time_pos', 0):.1f}s / {st.get('duration', 0):.1f}s")
+        from lyricwalld.config import get_cache_dir
+        from lyricwalld.resolve import resolve_video
+        cache_dir = get_cache_dir()
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        fallback_file = cache_dir / "fallback_track.json"
+        entry = {
+            "url": "https://youtu.be/4NRXx6U8ABQ",
+            "title": "Fallback Track (4NRXx6U8ABQ)",
+            "artist": "YouTube",
+            "duration": 210
+        }
+        res = resolve_video(entry, force=False, no_cache=False)
+        data = {
+            "url": entry["url"],
+            "title": entry["title"],
+            "artist": entry["artist"],
+            "duration_ms": 210000,
+            "lines": res.get("lines", [])
+        }
+        fallback_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"[ok] Seeded fallback track to {fallback_file}")
+        return 0
+    except Exception as exc:
+        print(f"[warn] Could not seed fallback track (offline or error): {exc}")
+        return 0
+
+def cmd_status(_args: argparse.Namespace) -> int:
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.config import get_runtime_dir
+        import urllib.request
+        runtime_dir = get_runtime_dir()
+        ws_json = runtime_dir / "ws.json"
+        token_file = runtime_dir / "token"
+        ws_port = 8765
+        http_port = 8766
+        token = ""
+        if token_file.exists():
+            token = token_file.read_text(encoding="utf-8").strip()
+        if ws_json.exists():
+            wdata = json.loads(ws_json.read_text(encoding="utf-8"))
+            ws_port = wdata.get("ws_port", 8765)
+            http_port = wdata.get("http_port", 8766)
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{http_port}/v1/status",
+            headers={"Authorization": f"Bearer {token}"}
+        )
+        with urllib.request.urlopen(req, timeout=2) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            status = data.get("status", {})
+            state = status.get("state", "unknown")
+            paused = status.get("paused", False)
+            player_state = "paused" if paused else state
+            title = status.get("media_title") or status.get("filename") or "(none)"
+            pos = status.get("time_pos", 0)
+            dur = status.get("duration", 0)
+            mode = data.get("script_mode", data.get("mode", "synced"))
+            print(f"Daemon: running (ws:{ws_port}, http:{http_port})")
+            print(f"Player: {player_state}")
+            print(f"Title : {title}")
+            print(f"Position: {pos:.1f}s / {dur:.1f}s")
+            print(f"Lyric Mode: {mode}")
+
+        req_l = urllib.request.Request(
+            f"http://127.0.0.1:{http_port}/v1/lyrics",
+            headers={"Authorization": f"Bearer {token}"}
+        )
+        with urllib.request.urlopen(req_l, timeout=2) as resp:
+            ldata = json.loads(resp.read().decode("utf-8"))
+            lines = ldata.get("lines", [])
+            print(f"Lines Loaded: {len(lines)}")
+        return 0
     except Exception:
-        print("Player    : offline")
-    return 0
+        try:
+            from lyricwalld.player import MPVPlayer
+            player = MPVPlayer()
+            if player.is_running():
+                st = player.get_status()
+                state = "paused" if st.get("paused") else st.get("state", "playing")
+                print(f"Daemon: running (local fallback)")
+                print(f"Player: {state}")
+                print(f"Title : {st.get("media_title") or st.get("filename") or "(none)"}")
+                print(f"Position: {st.get("time_pos", 0):.1f}s / {st.get("duration", 0):.1f}s")
+                print(f"Lyric Mode: synced")
+                print(f"Lines Loaded: {len(getattr(player, "current_lines", []))}")
+                return 0
+        except Exception:
+            pass
+        print("Daemon: offline")
+        return 0
 
 
 def cmd_resolve_all(args: argparse.Namespace) -> int:
@@ -487,8 +667,16 @@ def cmd_script(args: argparse.Namespace) -> int:
 
 
 def cmd_mask_select(args: argparse.Namespace) -> int:
-    image_path = args.image_path
+    image_path = str(Path(args.image_path).expanduser().resolve())
     profile_path = args.profile
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+    try:
+        from lyricwalld.config import save_config
+        save_config({"wallpaper_image_path": image_path})
+    except Exception:
+        pass
     print(f"[ok] Mask selected for image: {image_path} (profile: {profile_path or 'default'})")
     return 0
 
@@ -554,12 +742,33 @@ def cmd_gui(args: argparse.Namespace) -> int:
     return res.returncode
 
 
+
+def _setup_python() -> None:
+    try:
+        import lyricwalld
+        return
+    except ImportError:
+        pass
+    daemon_dir = Path(__file__).resolve().parent.parent / "daemon"
+    if not daemon_dir.exists():
+        alt = Path(__file__).resolve().parent.parent.parent / "daemon"
+        if alt.exists():
+            daemon_dir = alt
+    if daemon_dir.exists() and str(daemon_dir) not in sys.path:
+        sys.path.insert(0, str(daemon_dir))
+
+
 def main(argv: list[str] | None = None) -> int:
+    _setup_python()
     parser = argparse.ArgumentParser(prog="lyricwallctl", description="LyricWall CLI controller")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_status = sub.add_parser("status", help="Show LyricWall installation status")
     p_status.set_defaults(func=cmd_status)
+
+    p_seed = sub.add_parser("seed-fallback", help="Seed fallback track cache for https://youtu.be/4NRXx6U8ABQ")
+    p_seed.set_defaults(func=cmd_seed_fallback)
+
 
     p_un = sub.add_parser("uninstall", help="Uninstall LyricWall using manifest.json")
     p_un.add_argument("--purge", action="store_true", help="Also delete config and cache directories")

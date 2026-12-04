@@ -1,96 +1,151 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 
 Window {
     id: mainWindow
     width: 1280
     height: 800
+    minimumWidth: 1080
+    minimumHeight: 700
     visible: true
-    title: "LyricWall Desktop"
-    color: "#0B0D12"
+    title: "LyricWall"
+    color: "#0A0C10"
 
     property bool developerMode: backend ? backend.developerMode : false
-    property bool privacyMode: false
-    property string scriptMode: "romanized"
-    property bool isPlaying: true
-    property int activeIndex: 2
-    property real currentPositionMs: 45000
-    property real durationMs: 210000
+    property bool privacyMode: backend ? backend.privacyMode : false
+    property string scriptMode: backend ? backend.scriptMode : "romanized"
+    property bool audioEnabled: backend ? backend.audioEnabled : false
+    property bool autoNext: backend ? backend.autoNext : true
+    property bool isPlaying: backend ? backend.playing : false
+    property int activeIndex: backend ? backend.activeIndex : 0
+    property int activeLineIndex: backend ? backend.activeLineIndex : 0
+    property real currentPositionMs: backend ? backend.positionMs : 0
+    property real durationMs: backend ? backend.durationMs : 210000
+    property var queueModel: backend ? backend.queue : []
+    property var lyricsModel: backend ? backend.lines : []
 
-    property var queueModel: [
-        { index: 0, title: "Resonant Waves", artist: "Virtual Plain", duration_ms: 180000, lyric_mode: "synced" },
-        { index: 1, title: "Patience is Creation", artist: "Ambient Dream", duration_ms: 220000, lyric_mode: "synced" },
-        { index: 2, title: "Guiding Light", artist: "Harmonic Echo", duration_ms: 210000, lyric_mode: "synced" },
-        { index: 3, title: "Seamless Transition", artist: "Future Void", duration_ms: 195000, lyric_mode: "plain" }
-    ]
+    function formatMs(ms) {
+        var totalSec = Math.max(0, Math.floor(ms / 1000))
+        var m = Math.floor(totalSec / 60)
+        var s = totalSec % 60
+        return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
+    }
 
-    property var lyricsModel: [
-        { t: 10000, text: "Tracing footprints across digital sand." },
-        { t: 25000, text: "Echoes of tomorrow whispering softly." },
-        { t: 45000, text: "Resonant waves propagating across virtual plain." },
-        { t: 65000, text: "Patience is creation in silent motion." },
-        { t: 85000, text: "Guiding light through code and harmony." }
-    ]
+    onActiveLineIndexChanged: {
+        if (lyricsListView && activeLineIndex >= 0 && activeLineIndex < lyricsListView.count) {
+            lyricsListView.positionViewAtIndex(activeLineIndex, ListView.Center)
+        }
+    }
+
+    FileDialog {
+        id: photoDialog
+        title: "Select Wall Background Photo"
+        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)"]
+        onAccepted: {
+            if (backend && selectedFile) {
+                backend.wallpaperImagePath = selectedFile.toString()
+            }
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // Header Bar
+        // Top Navigation Bar
         Rectangle {
             Layout.fillWidth: true
-            height: 64
-            color: "#141822"
-            border.color: "#1e293b"
+            Layout.preferredHeight: 68
+            color: "#131720"
+            border.color: "#1E2433"
             border.width: 1
 
             RowLayout {
                 anchors.fill: parent
-                anchors.margins: 16
+                anchors.leftMargin: 24
+                anchors.rightMargin: 24
                 spacing: 16
 
                 Row {
                     spacing: 12
                     Rectangle {
-                        width: 36; height: 36; radius: 8
-                        color: "#38bdf8"
-                        Text { anchors.centerIn: parent; text: "LW"; font.bold: true; color: "#0f172a"; font.pixelSize: 16 }
+                        width: 38; height: 38; radius: 10; color: "#38BDF8"
+                        Text { anchors.centerIn: parent; text: "LW"; font.bold: true; color: "#0A0C10"; font.pixelSize: 16; font.family: "Inter" }
                     }
-                    Text { text: "LyricWall"; color: "#f8fafc"; font.bold: true; font.pixelSize: 20; font.family: "Inter" }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "LyricWall"
+                        color: "#F8FAFC"
+                        font.bold: true
+                        font.pixelSize: 20
+                        font.family: "Inter"
+                    }
                     Rectangle {
-                        width: 80; height: 24; radius: 12
-                        color: "#065f46"
-                        Text { anchors.centerIn: parent; text: "Connected"; color: "#34d399"; font.pixelSize: 12 }
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 104; height: 26; radius: 13
+                        color: (backend && backend.connected) ? "#065F46" : "#7F1D1D"
+                        Text {
+                            anchors.centerIn: parent
+                            text: (backend && backend.connected) ? "Connected" : "Connecting..."
+                            color: (backend && backend.connected) ? "#34D399" : "#FCA5A5"
+                            font.pixelSize: 12
+                            font.bold: true
+                            font.family: "Inter"
+                        }
                     }
                 }
 
                 Item { Layout.fillWidth: true }
 
                 Row {
-                    spacing: 16
-
-                    // Privacy Toggle
+                    spacing: 12
                     Button {
-                        text: privacyMode ? "Privacy: ON" : "Privacy: OFF"
-                        onClicked: privacyMode = !privacyMode
+                        text: mainWindow.audioEnabled ? "Audio: ON" : "Audio: OFF"
+                        font.pixelSize: 14; font.bold: true; font.family: "Inter"
+                        palette.buttonText: mainWindow.audioEnabled ? "#38BDF8" : "#94A3B8"
+                        background: Rectangle {
+                            color: mainWindow.audioEnabled ? "#1E293B" : "#0F131A"
+                            border.color: mainWindow.audioEnabled ? "#38BDF8" : "#1E2433"
+                            border.width: 1; radius: 8
+                        }
+                        onClicked: if (backend) backend.setAudio(!mainWindow.audioEnabled)
                     }
-
-                    // Script Mode Toggle
                     Button {
-                        text: scriptMode === "romanized" ? "Script: Rom" : "Script: Orig"
-                        onClicked: scriptMode = (scriptMode === "romanized" ? "original" : "romanized")
+                        text: mainWindow.privacyMode ? "Privacy: ON" : "Privacy: OFF"
+                        font.pixelSize: 14; font.bold: true; font.family: "Inter"
+                        palette.buttonText: mainWindow.privacyMode ? "#F87171" : "#94A3B8"
+                        background: Rectangle {
+                            color: mainWindow.privacyMode ? "#2A151B" : "#0F131A"
+                            border.color: mainWindow.privacyMode ? "#F87171" : "#1E2433"
+                            border.width: 1; radius: 8
+                        }
+                        onClicked: if (backend) backend.togglePrivacy()
                     }
-
-                    // Developer Mode Switch
+                    Button {
+                        text: mainWindow.scriptMode === "romanized" ? "Script: Rom" : "Script: Orig"
+                        font.pixelSize: 14; font.bold: true; font.family: "Inter"
+                        palette.buttonText: "#F8FAFC"
+                        background: Rectangle { color: "#0F131A"; border.color: "#1E2433"; border.width: 1; radius: 8 }
+                        onClicked: if (backend) backend.toggleScript()
+                    }
                     Row {
                         spacing: 8
-                        Text { text: "Developer Mode"; color: "#cbd5e1"; font.pixelSize: 14; anchors.verticalCenter: parent.verticalCenter }
+                        anchors.verticalCenter: parent.verticalCenter
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Developer Mode"
+                            color: "#CBD5E1"
+                            font.pixelSize: 15
+                            font.family: "Inter"
+                        }
                         Switch {
-                            checked: developerMode
+                            id: devSwitch
+                            checked: mainWindow.developerMode
                             onToggled: {
-                                developerMode = checked
-                                if (backend) backend.setDeveloperMode(checked)
+                                mainWindow.developerMode = checked
+                                if (backend) backend.developerMode = checked
                             }
                         }
                     }
@@ -98,223 +153,407 @@ Window {
             }
         }
 
-        // Main Body (38% / 62% Split)
+        // Main Split Content (36% Sidebar / 64% Lyrics Stage)
         SplitView {
             Layout.fillWidth: true
             Layout.fillHeight: true
             orientation: Qt.Horizontal
 
-            // Left Column (38%)
+            // Left Sidebar: Playlist & Queue
             Rectangle {
-                SplitView.preferredWidth: parent.width * 0.38
-                SplitView.minimumWidth: 320
-                color: "#0f172a"
+                SplitView.preferredWidth: parent.width * 0.36
+                SplitView.minimumWidth: 340
+                color: "#131720"
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 16
+                    anchors.margins: 20
                     spacing: 16
 
-                    Text { text: "Playlist & Queue"; color: "#f8fafc"; font.bold: true; font.pixelSize: 18 }
+                    Text {
+                        text: "Playlist & Queue"
+                        color: "#F8FAFC"
+                        font.bold: true
+                        font.pixelSize: 18
+                        font.family: "Inter"
+                    }
 
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 10
                         TextField {
                             id: urlInput
                             Layout.fillWidth: true
-                            placeholderText: "Enter YouTube URL or Playlist..."
+                            Layout.preferredHeight: 42
+                            placeholderText: "Paste YouTube Playlist or Song URL..."
+                            text: backend ? backend.lastPlaylistUrl : ""
+                            font.pixelSize: 15
+                            font.family: "Inter"
+                            color: "#F8FAFC"
+                            background: Rectangle { color: "#0A0C10"; border.color: "#1E2433"; border.width: 1; radius: 8 }
+                            onAccepted: if (backend && urlInput.text.trim() !== "") backend.loadPlaylist(urlInput.text)
                         }
                         Button {
-                            text: "Load"
-                            onClicked: {
-                                if (backend && urlInput.text) {
-                                    backend.runCliCommand("start " + urlInput.text)
-                                }
-                            }
+                            text: (backend && backend.loading) ? "Loading..." : "Load"
+                            Layout.preferredHeight: 42
+                            Layout.preferredWidth: 88
+                            enabled: !(backend && backend.loading)
+                            background: Rectangle { color: "#38BDF8"; radius: 8 }
+                            palette.buttonText: "#0A0C10"
+                            font.bold: true
+                            font.pixelSize: 15
+                            font.family: "Inter"
+                            onClicked: if (backend && urlInput.text.trim() !== "") backend.loadPlaylist(urlInput.text)
                         }
+                    }
+
+                    Text {
+                        visible: backend && backend.statusMessage !== ""
+                        Layout.fillWidth: true
+                        text: backend ? backend.statusMessage : ""
+                        color: "#FBBF24"
+                        font.pixelSize: 13
+                        font.family: "Inter"
+                        wrapMode: Text.WordWrap
                     }
 
                     ListView {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        model: queueModel
+                        model: mainWindow.queueModel
+                        clip: true
+                        spacing: 6
+
+                        Text {
+                            visible: parent.count === 0
+                            anchors.centerIn: parent
+                            width: parent.width - 24
+                            text: "No playlist loaded yet.\nPaste a YouTube playlist URL above and click Load."
+                            color: "#64748B"
+                            font.pixelSize: 15
+                            font.family: "Inter"
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                        }
+
                         delegate: Rectangle {
-                            width: parent.width
-                            height: 56
-                            color: index === activeIndex ? "#1e293b" : "transparent"
-                            radius: 8
-                            border.color: index === activeIndex ? "#38bdf8" : "transparent"
+                            width: ListView.view ? ListView.view.width : 0
+                            height: 66
+                            color: index === mainWindow.activeIndex ? "#1E293B" : "#0F131A"
+                            radius: 10
+                            border.color: index === mainWindow.activeIndex ? "#38BDF8" : "#1E2433"
                             border.width: 1
 
                             RowLayout {
                                 anchors.fill: parent
                                 anchors.margins: 12
+                                spacing: 10
                                 Column {
                                     Layout.fillWidth: true
-                                    Text { text: modelData.title; color: "#f8fafc"; font.bold: true; font.pixelSize: 14 }
-                                    Text { text: modelData.artist; color: "#94a3b8"; font.pixelSize: 12 }
+                                    spacing: 3
+                                    Text {
+                                        width: parent.width
+                                        text: modelData.title || ("Track " + (index + 1))
+                                        color: "#F8FAFC"
+                                        font.bold: true
+                                        font.pixelSize: 16
+                                        font.family: "Inter"
+                                        elide: Text.ElideRight
+                                    }
+                                    Text {
+                                        width: parent.width
+                                        text: modelData.artist || "YouTube"
+                                        color: "#94A3B8"
+                                        font.pixelSize: 14
+                                        font.family: "Inter"
+                                        elide: Text.ElideRight
+                                    }
                                 }
                                 Rectangle {
-                                    width: 50; height: 22; radius: 11
-                                    color: modelData.lyric_mode === "synced" ? "#0284c7" : "#334155"
-                                    Text { anchors.centerIn: parent; text: modelData.lyric_mode; color: "#ffffff"; font.pixelSize: 10 }
+                                    Layout.preferredWidth: 64
+                                    Layout.preferredHeight: 24
+                                    radius: 12
+                                    color: (modelData.lyric_mode || "synced") === "synced" ? "#0284C7" : "#334155"
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.lyric_mode || "synced"
+                                        color: "#FFFFFF"
+                                        font.pixelSize: 11
+                                        font.bold: true
+                                        font.family: "Inter"
+                                    }
                                 }
                             }
                             MouseArea {
                                 anchors.fill: parent
-                                onClicked: activeIndex = modelData.index
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: if (backend) backend.playIndex(index)
                             }
                         }
                     }
                 }
             }
 
-            // Right Column (62%)
+            // Right Stage: Rotating Disc + Synced Lyrics + Transport
             Rectangle {
                 SplitView.fillWidth: true
-                color: "#0B0D12"
+                color: "#0A0C10"
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: 24
+                    anchors.margins: 28
                     spacing: 20
 
-                    // Now Playing Header & Vinyl
+                    // Now Playing Header
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: 20
 
                         Rectangle {
-                            width: 80; height: 80; radius: 40
-                            color: "#1e293b"
-                            border.color: "#38bdf8"
+                            Layout.preferredWidth: 84
+                            Layout.preferredHeight: 84
+                            radius: 42
+                            color: "#131720"
+                            border.color: "#38BDF8"
                             border.width: 2
+
                             RotationAnimation on rotation {
-                                running: isPlaying
-                                from: 0; to: 360
-                                duration: 5000
+                                running: mainWindow.isPlaying
+                                from: 0
+                                to: 360
+                                duration: 7000
                                 loops: Animation.Infinite
                             }
-                            Rectangle { anchors.centerIn: parent; width: 24; height: 24; radius: 12; color: "#0B0D12" }
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 26
+                                height: 26
+                                radius: 13
+                                color: "#0A0C10"
+                                border.color: "#38BDF8"
+                                border.width: 1
+                            }
                         }
 
                         Column {
                             Layout.fillWidth: true
-                            spacing: 4
-                            Text { text: privacyMode ? "[Redacted Title]" : queueModel[activeIndex].title; color: "#f8fafc"; font.bold: true; font.pixelSize: 24 }
-                            Text { text: privacyMode ? "[Redacted Artist]" : queueModel[activeIndex].artist; color: "#94a3b8"; font.pixelSize: 16 }
+                            spacing: 6
+                            Text {
+                                width: parent.width
+                                text: mainWindow.privacyMode
+                                    ? "[Redacted Title]"
+                                    : (backend && backend.trackTitle !== "" ? backend.trackTitle : "No Track Active")
+                                color: "#F8FAFC"
+                                font.bold: true
+                                font.pixelSize: 22
+                                font.family: "Inter"
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                width: parent.width
+                                text: mainWindow.privacyMode
+                                    ? "[Redacted Artist]"
+                                    : (backend && backend.trackArtist !== "" ? backend.trackArtist : (mainWindow.audioEnabled ? "Audio + Live Lyrics" : "Silent Lyrics Mode (Audio OFF)"))
+                                color: "#94A3B8"
+                                font.pixelSize: 16
+                                font.family: "Inter"
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Button {
+                            text: mainWindow.autoNext ? "Auto-Next: ON" : "Auto-Next: OFF"
+                            font.pixelSize: 13
+                            font.bold: true
+                            font.family: "Inter"
+                            palette.buttonText: "#38BDF8"
+                            background: Rectangle { color: "#131720"; border.color: "#38BDF8"; border.width: 1; radius: 14 }
+                            onClicked: if (backend) backend.setAutoNext(!mainWindow.autoNext)
                         }
                     }
 
-                    // Synced Lyrics Stage
+                    // Synced Lyrics Canvas
                     Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        color: "#141822"
-                        radius: 12
-                        border.color: "#1e293b"
+                        color: "#131720"
+                        radius: 14
+                        border.color: "#1E2433"
                         border.width: 1
 
+                        Text {
+                            visible: !mainWindow.privacyMode && mainWindow.lyricsModel.length === 0
+                            anchors.centerIn: parent
+                            width: parent.width - 48
+                            text: "Synced lyrics will appear here once a playlist or song is loaded."
+                            color: "#64748B"
+                            font.pixelSize: 18
+                            font.family: "Inter"
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.WordWrap
+                        }
+
                         ListView {
-                            id: lyricsList
+                            id: lyricsListView
+                            visible: mainWindow.privacyMode || mainWindow.lyricsModel.length > 0
                             anchors.fill: parent
-                            anchors.margins: 20
-                            model: lyricsModel
+                            anchors.margins: 28
+                            model: mainWindow.privacyMode ? [{ t: 0, text: "[Lyrics Hidden — Privacy Mode Active]" }] : mainWindow.lyricsModel
+                            clip: true
+                            spacing: 10
+                            highlightMoveDuration: 280
+
                             delegate: Item {
-                                width: parent.width
-                                height: 50
+                                width: ListView.view ? ListView.view.width : 0
+                                height: Math.max(48, lyricText.implicitHeight + 14)
+
                                 Text {
+                                    id: lyricText
+                                    width: parent.width
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: modelData.text
-                                    color: index === 2 ? "#38bdf8" : "#64748b"
-                                    font.bold: index === 2
-                                    font.pixelSize: index === 2 ? 28 : 18
+                                    text: modelData.text || ""
+                                    color: (!mainWindow.privacyMode && index === mainWindow.activeLineIndex) ? "#38BDF8" : "#94A3B8"
+                                    opacity: (!mainWindow.privacyMode && index === mainWindow.activeLineIndex) ? 1.0 : 0.55
+                                    font.bold: (!mainWindow.privacyMode && index === mainWindow.activeLineIndex)
+                                    font.pixelSize: (!mainWindow.privacyMode && index === mainWindow.activeLineIndex) ? 26 : 18
                                     font.family: "Inter"
+                                    wrapMode: Text.WordWrap
                                 }
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: currentPositionMs = modelData.t
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (!mainWindow.privacyMode && backend) {
+                                            var targetMs = (modelData.t !== undefined) ? (modelData.t * 1000.0) : (modelData.time_ms || 0)
+                                            backend.seekMs(targetMs)
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Transport Bar & Seek Slider
+                    // Bottom Transport & Seek Controls
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 10
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "00:45"; color: "#94a3b8"; font.pixelSize: 12 }
+                            spacing: 12
+                            Text {
+                                text: mainWindow.formatMs(mainWindow.currentPositionMs)
+                                color: "#94A3B8"
+                                font.pixelSize: 14
+                                font.family: "Inter"
+                            }
                             Slider {
                                 Layout.fillWidth: true
-                                value: currentPositionMs / durationMs
-                                onMoved: currentPositionMs = value * durationMs
+                                from: 0
+                                to: Math.max(1000, mainWindow.durationMs)
+                                value: Math.min(to, mainWindow.currentPositionMs)
+                                onMoved: if (backend) backend.seekMs(value)
                             }
-                            Text { text: "03:30"; color: "#94a3b8"; font.pixelSize: 12 }
+                            Text {
+                                text: mainWindow.formatMs(mainWindow.durationMs)
+                                color: "#94A3B8"
+                                font.pixelSize: 14
+                                font.family: "Inter"
+                            }
                         }
 
                         RowLayout {
                             Layout.alignment: Qt.AlignHCenter
-                            spacing: 24
-                            Button { text: "⏮ Prev"; onClicked: if (activeIndex > 0) activeIndex-- }
-                            Button { text: isPlaying ? "⏸ Pause" : "▶ Play"; onClicked: isPlaying = !isPlaying }
-                            Button { text: "⏭ Next"; onClicked: if (activeIndex < queueModel.length - 1) activeIndex++ }
+                            spacing: 20
+                            Button {
+                                text: "⏮ Prev"
+                                font.pixelSize: 15; font.family: "Inter"
+                                palette.buttonText: "#F8FAFC"
+                                background: Rectangle { color: "#131720"; border.color: "#1E2433"; border.width: 1; radius: 8 }
+                                onClicked: if (backend) backend.prevTrack()
+                            }
+                            Button {
+                                text: mainWindow.isPlaying ? "❚❚ Pause" : "▶ Play"
+                                Layout.preferredWidth: 116
+                                font.pixelSize: 15; font.bold: true; font.family: "Inter"
+                                palette.buttonText: "#0A0C10"
+                                background: Rectangle { color: "#38BDF8"; radius: 8 }
+                                onClicked: if (backend) backend.togglePlay()
+                            }
+                            Button {
+                                text: "Next ⏭"
+                                font.pixelSize: 15; font.family: "Inter"
+                                palette.buttonText: "#F8FAFC"
+                                background: Rectangle { color: "#131720"; border.color: "#1E2433"; border.width: 1; radius: 8 }
+                                onClicked: if (backend) backend.nextTrack()
+                            }
                         }
                     }
+                }
+            }
+        }
 
-                    // Developer Mode Drawer (Collapsible)
-                    Rectangle {
-                        Layout.fillWidth: true
-                        height: developerMode ? 180 : 0
-                        visible: developerMode
-                        color: "#1e293b"
-                        radius: 12
-                        clip: true
+        // Expandable Developer Mode Drawer
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: mainWindow.developerMode ? 220 : 0
+            Layout.maximumHeight: mainWindow.developerMode ? 220 : 0
+            color: "#131720"
+            border.color: "#38BDF8"
+            border.width: mainWindow.developerMode ? 1 : 0
+            visible: mainWindow.developerMode
+            clip: true
 
-                        Behavior on height { NumberAnimation { duration: 250 } }
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 18
+                spacing: 12
 
-                        ColumnLayout {
-                            anchors.fill: parent
-                            anchors.margins: 16
-                            spacing: 12
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        text: "Developer Mode — Wallpaper, Masks & Diagnostics"
+                        color: "#38BDF8"
+                        font.bold: true
+                        font.pixelSize: 16
+                        font.family: "Inter"
+                    }
+                    Item { Layout.fillWidth: true }
+                    Text {
+                        text: "WS: " + (backend ? backend.wsPort : 8765) + " | HTTP: " + (backend ? backend.httpPort : 8766)
+                        color: "#94A3B8"
+                        font.pixelSize: 13
+                        font.family: "Inter"
+                    }
+                }
 
-                            Text { text: "Developer Mode Control Panel"; color: "#38bdf8"; font.bold: true; font.pixelSize: 16 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+                    Button { text: "Apply Wallpaper"; font.pixelSize: 14; font.family: "Inter"; onClicked: if (backend) backend.applyWallpaper() }
+                    Button { text: "Revert Wallpaper"; font.pixelSize: 14; font.family: "Inter"; onClicked: if (backend) backend.revertWallpaper() }
+                    Button { text: "Select Photo..."; font.pixelSize: 14; font.family: "Inter"; onClicked: photoDialog.open() }
+                    Button { text: "Open Mask Editor"; font.pixelSize: 14; font.family: "Inter"; onClicked: if (backend) backend.runCliCommand("mask-edit") }
+                    Button { text: "Resolve All Lyrics"; font.pixelSize: 14; font.family: "Inter"; onClicked: if (backend) backend.resolveAll() }
+                    Button { text: "Run Doctor"; font.pixelSize: 14; font.family: "Inter"; onClicked: if (backend) backend.runCliCommand("doctor") }
+                }
 
-                            GridLayout {
-                                columns: 2
-                                Layout.fillWidth: true
-                                spacing: 12
-
-                                Button {
-                                    text: "Run Doctor Diagnostics"
-                                    onClicked: {
-                                        if (backend) {
-                                            var res = backend.runCliCommand("doctor")
-                                            console.log(res)
-                                        }
-                                    }
-                                }
-                                Button {
-                                    text: "Open Visual Mask Editor"
-                                    onClicked: {
-                                        if (backend) backend.runCliCommand("mask-edit")
-                                    }
-                                }
-                                Button {
-                                    text: "Resolve All Queue Lyrics"
-                                    onClicked: {
-                                        if (backend) backend.runCliCommand("resolve-all https://youtube.com/watch?v=mock")
-                                    }
-                                }
-                                Button {
-                                    text: "Select Mask Profile"
-                                    onClicked: {
-                                        if (backend) backend.runCliCommand("mask-select /tmp/test.jpg --profile examples/default_wall_profile.json")
-                                    }
-                                }
-                            }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    color: "#0A0C10"
+                    radius: 8
+                    border.color: "#1E2433"
+                    border.width: 1
+                    ScrollView {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        Text {
+                            text: backend ? backend.cliOutput : ""
+                            color: "#CBD5E1"
+                            font.pixelSize: 13
+                            font.family: "monospace"
+                            wrapMode: Text.WordWrap
                         }
                     }
                 }

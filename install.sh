@@ -231,9 +231,9 @@ if has_component "daemon"; then
             record_cmd "/usr/bin/python3 -m venv $VENV_DIR"
         fi
         # Install daemon package (with indic extra if requested)
-        PIP_TARGET="$REPO_ROOT/daemon[providers]"
+        PIP_TARGET="$REPO_ROOT/daemon[providers,gui]"
         if has_component "indic"; then
-            PIP_TARGET="$REPO_ROOT/daemon[providers,indic]"
+            PIP_TARGET="$REPO_ROOT/daemon[providers,indic,gui]"
         fi
         "$VENV_DIR/bin/pip" install --quiet "$PIP_TARGET" \
             || "$VENV_DIR/bin/pip" install --quiet --no-build-isolation "$PIP_TARGET"
@@ -253,7 +253,13 @@ if has_component "daemon"; then
 
         cp "$REPO_ROOT/cli/lyricwallctl" "$CLI_DEST"
         cp "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
-        chmod +x "$BIN_DIR/lyricwall-gui"
+        chmod +x "$BIN_DIR/lyricwall-gui" "$CLI_DEST"
+        PYTHON_PATH="/usr/bin/python3"
+        if [[ -x "$VENV_DIR/bin/python3" ]]; then
+            PYTHON_PATH="$VENV_DIR/bin/python3"
+        fi
+        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$CLI_DEST"
+        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$BIN_DIR/lyricwall-gui"
         PATHS_CREATED+=("$BIN_DIR/lyricwall-gui")
 
         ensure_dir "$DATA_HOME/applications"
@@ -262,6 +268,13 @@ if has_component "daemon"; then
 
         ensure_dir "$DATA_HOME/icons/hicolor/scalable/apps"
         cp "$REPO_ROOT/packaging/lyricwall.svg" "$DATA_HOME/icons/hicolor/scalable/apps/lyricwall.svg"
+
+        # Copy GUI app directory
+        if [[ -d "$REPO_ROOT/app" ]]; then
+            rm -rf "$LYRICWALL_DATA/app"
+            cp -r "$REPO_ROOT/app" "$LYRICWALL_DATA/app"
+            PATHS_CREATED+=("$LYRICWALL_DATA/app")
+        fi
         PATHS_CREATED+=("$DATA_HOME/icons/hicolor/scalable/apps/lyricwall.svg")
 
         if command -v kbuildsycoca6 >/dev/null 2>&1; then
@@ -283,7 +296,13 @@ else
     else
         cp "$REPO_ROOT/cli/lyricwallctl" "$CLI_DEST"
         cp "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
-        chmod +x "$BIN_DIR/lyricwall-gui"
+        chmod +x "$BIN_DIR/lyricwall-gui" "$CLI_DEST"
+        PYTHON_PATH="/usr/bin/python3"
+        if [[ -x "$VENV_DIR/bin/python3" ]]; then
+            PYTHON_PATH="$VENV_DIR/bin/python3"
+        fi
+        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$CLI_DEST"
+        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$BIN_DIR/lyricwall-gui"
         PATHS_CREATED+=("$BIN_DIR/lyricwall-gui")
 
         ensure_dir "$DATA_HOME/applications"
@@ -381,7 +400,12 @@ manifest = {
     },
 }
 
-Path("""$MANIFEST_FILE""").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+import sys
+Path(sys.argv[1]).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 PYEOF
+
+if [[ -x "$CLI_DEST" ]]; then
+    "$CLI_DEST" seed-fallback || true
+fi
 
 echo "[ok] Installed LyricWall. Manifest written to $MANIFEST_FILE"

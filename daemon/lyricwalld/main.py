@@ -1,4 +1,4 @@
-"""Entrypoint for lyricwalld (Phase 4 daemon + player + WebSocket)."""
+"""Entrypoint for lyricwalld (daemon + silent/audio player + WebSocket + HTTP API)."""
 from __future__ import annotations
 
 import argparse
@@ -12,13 +12,16 @@ from lyricwalld.server import WebSocketSnapshotServer
 
 logger = logging.getLogger("lyricwalld")
 
+
 async def async_main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    
+
     player = MPVPlayer()
-    if not player.start_daemon():
-        logger.error("Failed to start mpv player daemon.")
-        return 1
+    if getattr(player, "audio_enabled", False):
+        if not player.start_daemon():
+            logger.warning("Audio enabled at startup, but mpv did not start; continuing in silent lyrics mode.")
+    else:
+        logger.info("Starting lyricwalld in silent lyrics mode (audio disabled by default).")
 
     server = WebSocketSnapshotServer(player=player)
     await server.start()
@@ -36,15 +39,21 @@ async def async_main() -> int:
         except NotImplementedError:
             pass
 
-    logger.info("lyricwalld %s started with MPV player and WebSocket server.", __version__)
+    logger.info("lyricwalld %s started with WebSocket + HTTP API server.", __version__)
 
     while not stopping:
-        await asyncio.sleep(1.0)
+        if hasattr(player, "tick"):
+            try:
+                await asyncio.to_thread(player.tick)
+            except Exception as exc:
+                logger.debug("Player tick error: %s", exc)
+        await asyncio.sleep(0.25)
 
     logger.info("Stopping lyricwalld...")
     await server.stop()
     player.stop()
     return 0
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lyricwalld", description="LyricWall background daemon")
@@ -64,6 +73,6 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         return 0
 
+
 if __name__ == "__main__":
     raise SystemExit(main(sys.argv[1:]))
-

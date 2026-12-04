@@ -12,6 +12,7 @@ dependencies = []
 
 [project.optional-dependencies]
 providers = ["yt-dlp>=2025.1", "rapidfuzz>=3.0", "websockets>=12.0", "syncedlyrics>=1.0"]
+gui = ["PyQt6>=6.5"]
 indic = ["aksharamukha>=2.0"]
 asr = ["faster-whisper>=1.0"]
 dev = ["pytest>=8.0", "ruff>=0.4"]

@@ -153,6 +153,13 @@ class LocalHttpApiServer:
                 self.player.toggle_privacy()
             return {"success": True, "privacy_mode": self.player.privacy_mode}, 200, False
 
+        elif path == "/v1/audio" and method == "POST":
+            enabled = data.get("enabled")
+            if enabled is not None:
+                self.player.set_audio(bool(enabled))
+            return {"success": True, "audio_enabled": getattr(self.player, "audio_enabled", False)}, 200, False
+
+
         elif path == "/v1/script" and method == "POST":
             mode = data.get("mode")
             if mode:

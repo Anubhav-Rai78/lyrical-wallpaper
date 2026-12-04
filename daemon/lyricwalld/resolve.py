@@ -37,7 +37,8 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
     video_url = f"https://www.youtube.com/watch?v={vid_id}" if not vid_id.startswith("http") else vid_id
 
     providers = [
-        LRCLIBProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),\n        KaralyrProvider(),
+        LRCLIBProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),
+        KaralyrProvider(),
         SyncedLyricsProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),
         YTCaptionsProvider(),
     ]

@@ -1,113 +1,21 @@
 /*
- * LyricWall live synced-lyrics wallpaper (Phase 5 - Consistent Fixed Ladders & Balanced 2-Line Split)
- * License: GPL-3.0-or-later
+- LyricWall live synced-lyrics wallpaper
+- License: GPL-3.0-or-later
  */
+pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Layouts
+import QtCore
 import org.kde.plasma.plasmoid
 import QtWebSockets
 
 WallpaperItem {
     id: root
 
-    WebSocket {
-        id: wsClient
-        url: "ws://127.0.0.1:" + wsPort + "/?token=" + wsToken
-        active: true
-        onTextMessageReceived: function(message) {
-            try {
-                var data = JSON.parse(message)
-                if (data.position !== undefined) {
-                    serverPosition = data.position
-                    if (Math.abs(localTrackPosition - serverPosition) > 0.5) {
-                        localTrackPosition = serverPosition
-                        playbackTime = serverPosition
-                    }
-                }
-                if (data.playing !== undefined) {
-                    isPlaying = data.playing
-                }
-                if (data.paused !== undefined) {
-                    daemonPaused = data.paused
-                }
-                if (data.mode !== undefined) {
-                    lyricMode = data.mode
-                }
-                wsConnected = true
-                reconnectInterval = 1000
-            } catch (e) {}
-        }
-        onStatusChanged: {
-            if (status === WebSocket.Error || status === WebSocket.Closed) {
-                wsConnected = false
-                reconnectTimer.restart()
-            } else if (status === WebSocket.Open) {
-                wsConnected = true
-                reconnectInterval = 1000
-            }
-        }
-    }
-
-    Timer {
-        id: reconnectTimer
-        interval: reconnectInterval
-        running: false
-        repeat: false
-        onTriggered: {
-            wsClient.active = false
-            wsClient.active = true
-            reconnectInterval = Math.min(15000, reconnectInterval * 2)
-        }
-    }
-
-    Timer {
-        id: localPosTimer
-        interval: 100
-        repeat: true
-        running: wsConnected && isPlaying && !daemonPaused && lyricMode === "synced" && testModeVariant === "" && previewProgress < 0.0
-        onTriggered: {
-            localTrackPosition += 0.1
-            playbackTime = localTrackPosition
-        }
-    }
-
-
-    readonly property var fakeLyrics: [
-        { t: 0.0, text: "System boot." },
-        { t: 3.0, text: "Daemon active." },
-        { t: 6.0, text: "Loading quantum audio resonance filters across internal network." },
-        { t: 9.0, text: "Tracing velocity." },
-        { t: 12.0, text: "Neon pulse echoing through the glass window." },
-        { t: 15.0, text: "Silence speaks." },
-        { t: 18.0, text: "Rhythm in static." },
-        { t: 21.0, text: "Harder better faster stronger digital flows across matrix architecture." },
-        { t: 24.0, text: "Shifting colors." },
-        { t: 27.0, text: "Aethelgard whispers softly through ancient evergreen pine forest." },
-        { t: 30.0, text: "Tracing stars." },
-        { t: 33.0, text: "Synthetic air." },
-        { t: 36.0, text: "Every single pixel aligned with deep intention and extreme focus." },
-        { t: 39.0, text: "Memory flows." },
-        { t: 42.0, text: "Subtle vibrations resonating in hardware core processor." },
-        { t: 45.0, text: "Dancing shadows." },
-        { t: 48.0, text: "Unbounded freedom within the open workspace environment." },
-        { t: 51.0, text: "Translating scripts." },
-        { t: 54.0, text: "Harmonizing frequency with pure emotion and melodic resonance." },
-        { t: 57.0, text: "Horizon extends." },
-        { t: 60.0, text: "Infinite motion." },
-        { t: 63.0, text: "Quiet moments before the next build starts." },
-        { t: 66.0, text: "Local intelligence." },
-        { t: 69.0, text: "Anchored firmly." },
-        { t: 72.0, text: "Resonant waves propagating across virtual plain." },
-        { t: 75.0, text: "Patience is creation." },
-        { t: 78.0, text: "Guiding light." },
-        { t: 81.0, text: "Seamless transition." },
-        { t: 84.0, text: "All systems operating at peak harmony today." },
-        { t: 87.0, text: "Phase 5 complete." }
-    ]
-
+    property var lines: []
     property real playbackTime: 0.0
     property string wallpaperState: "LIVE"
     property bool privacyMode: false
+    property bool previewMode: false
     property string fontFamily: "Inter"
     property string textColor: "#141414"
     property bool debugOverlay: false
@@ -118,40 +26,132 @@ WallpaperItem {
     property string lyricMode: "synced"
     property bool daemonPaused: false
     property bool wsConnected: false
-    property int wsPort: 8765
-    property string wsToken: ""
+    property int wsPort: runtimeSettings.wsPort > 0 ? runtimeSettings.wsPort : 8765
+    property string wsToken: runtimeSettings.token
     property int reconnectInterval: 1000
     property real localTrackPosition: 0.0
     property bool isPlaying: false
     property real serverPosition: 0.0
 
+    Settings {
+        id: runtimeSettings
+        location: "file://" + StandardPaths.writableLocation(StandardPaths.RuntimeLocation) + "/lyricwall/runtime.ini"
+        property string token: ""
+        property int wsPort: 8765
+        property string wallpaperImage: "/home/anubhav/Pictures/Camera/white border.png"
+    }
+
+    WebSocket {
+        id: wsClient
+        url: root.wsToken !== "" ? ("ws://127.0.0.1:" + root.wsPort + "/?token=" + root.wsToken) : ""
+        active: root.wsToken !== ""
+        onTextMessageReceived: function(message) {
+            try {
+                var data = JSON.parse(message)
+                if (data.privacy_mode !== undefined) {
+                    root.privacyMode = Boolean(data.privacy_mode)
+                }
+                if (data.lines !== undefined) {
+                    var nextLines = root.privacyMode ? [] : data.lines
+                    if (JSON.stringify(nextLines) !== JSON.stringify(root.lines)) {
+                        root.lines = nextLines
+                        lyricColumnContainer.updateLayout()
+                    }
+                }
+                if (data.position_ms !== undefined) {
+                    root.serverPosition = data.position_ms / 1000.0
+                    if (Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
+                        root.localTrackPosition = root.serverPosition
+                        root.playbackTime = root.serverPosition
+                    }
+                } else if (data.position !== undefined) {
+                    root.serverPosition = data.position
+                    if (Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
+                        root.localTrackPosition = root.serverPosition
+                        root.playbackTime = root.serverPosition
+                    }
+                }
+                if (data.playing !== undefined) {
+                    root.isPlaying = Boolean(data.playing)
+                }
+                if (data.paused !== undefined) {
+                    root.daemonPaused = Boolean(data.paused)
+                }
+                if (data.lyric_mode !== undefined) {
+                    root.lyricMode = data.lyric_mode
+                } else if (data.mode !== undefined) {
+                    root.lyricMode = data.mode
+                }
+                root.wsConnected = true
+                root.reconnectInterval = 1000
+                lyricColumnContainer.updateLayout()
+            } catch (e) {}
+        }
+        onStatusChanged: function(status) {
+            if (status === WebSocket.Error || status === WebSocket.Closed) {
+                root.wsConnected = false
+                reconnectTimer.restart()
+            } else if (status === WebSocket.Open) {
+                root.wsConnected = true
+                root.reconnectInterval = 1000
+            }
+        }
+    }
+
+    Timer {
+        id: reconnectTimer
+        interval: root.reconnectInterval
+        running: false
+        repeat: false
+        onTriggered: {
+            runtimeSettings.sync()
+            wsClient.active = false
+            if (root.wsToken !== "") {
+                wsClient.active = true
+            }
+            root.reconnectInterval = Math.min(8000, root.reconnectInterval * 2)
+        }
+    }
+
+    Timer {
+        id: tokenPollTimer
+        interval: 2000
+        repeat: true
+        running: !root.wsConnected
+        onTriggered: {
+            runtimeSettings.sync()
+            if (root.wsToken !== "" && !wsClient.active) {
+                wsClient.active = true
+            }
+        }
+    }
+
+    Timer {
+        id: localPosTimer
+        interval: 100
+        repeat: true
+        running: root.wsConnected && root.isPlaying && !root.daemonPaused && root.lyricMode === "synced" && root.testModeVariant === "" && root.previewProgress < 0.0
+        onTriggered: {
+            root.localTrackPosition += 0.1
+            root.playbackTime = root.localTrackPosition
+        }
+    }
 
     readonly property var sizeLadder: [42, 33, 26, 21, 17, 14, 12]
     readonly property var opacityLadder: [1.00, 0.78, 0.60, 0.45, 0.33, 0.22, 0.00]
     readonly property int fontWeightVal: 500
 
-    Timer {
-        id: lyricTimer
-        interval: 100
-        repeat: true
-        running: scrollProgress >= 1.0 && testModeVariant === "" && previewProgress < 0.0 && lyricMode === "synced" && !daemonPaused && (!wsConnected || isPlaying)
-        onTriggered: {
-            playbackTime += 0.1
-            if (playbackTime > 90.0) {
-                playbackTime = 0.0
-            }
-        }
-    }
-
     function getActiveIndex() {
-        if (testModeVariant === "short_active") return 5;
-        if (testModeVariant === "long_active") return 7;
-        if (testModeVariant === "start_settled") return 0;
-        if (testModeVariant === "end_settled") return fakeLyrics.length - 1;
-        if (testModeVariant === "transition") return 5;
+        if (root.testModeVariant === "short_active") return 5;
+        if (root.testModeVariant === "long_active") return 7;
+        if (root.testModeVariant === "start_settled") return 0;
+        if (root.testModeVariant === "end_settled") return Math.max(0, root.lines.length - 1);
+        if (root.testModeVariant === "transition") return 5;
+        if (!root.lines || root.lines.length === 0) return 0;
         var idx = 0
-        for (var i = 0; i < fakeLyrics.length; i++) {
-            if (playbackTime >= fakeLyrics[i].t) {
+        for (var i = 0; i < root.lines.length; i++) {
+            var lineSec = (root.lines[i].t !== undefined) ? root.lines[i].t : ((root.lines[i].time_ms || 0) / 1000.0)
+            if (root.playbackTime >= lineSec) {
                 idx = i
             } else {
                 break
@@ -161,24 +161,19 @@ WallpaperItem {
     }
 
     property int activeIndex: getActiveIndex()
-    property int oldActiveIndex: testModeVariant === "transition" ? 4 : activeIndex
+    property int oldActiveIndex: root.testModeVariant === "transition" ? 4 : activeIndex
 
     onActiveIndexChanged: {
-        if (activeIndex !== oldActiveIndex && previewProgress < 0.0) {
-            var delta = Math.abs(activeIndex - oldActiveIndex)
+        if (root.activeIndex !== root.oldActiveIndex && root.previewProgress < 0.0) {
+            var delta = Math.abs(root.activeIndex - root.oldActiveIndex)
             anim.duration = (delta > 1) ? 250 : 380
-            scrollProgress = 0.0
+            root.scrollProgress = 0.0
             anim.restart()
         }
     }
 
-    onScrollProgressChanged: {
-        lyricColumnContainer.updateLayout()
-    }
-
-    onPreviewProgressChanged: {
-        lyricColumnContainer.updateLayout()
-    }
+    onScrollProgressChanged: lyricColumnContainer.updateLayout()
+    onPreviewProgressChanged: lyricColumnContainer.updateLayout()
 
     NumberAnimation {
         id: anim
@@ -188,11 +183,11 @@ WallpaperItem {
         to: 1.0
         duration: 380
         easing.type: Easing.OutCubic
-        running: testModeVariant !== "transition" && previewProgress < 0.0
+        running: root.testModeVariant !== "transition" && root.previewProgress < 0.0
         onRunningChanged: {
-            if (!running && previewProgress < 0.0) {
+            if (!running && root.previewProgress < 0.0) {
                 root.oldActiveIndex = root.activeIndex
-                scrollProgress = 1.0
+                root.scrollProgress = 1.0
                 lyricColumnContainer.updateLayout()
             }
         }
@@ -201,24 +196,25 @@ WallpaperItem {
     Rectangle {
         id: bgContainer
         anchors.fill: parent
-        color: root.privacyMode || wallpaperState === "PRIVACY" ? "#090d16" : "#ffffff"
+        color: root.privacyMode || root.wallpaperState === "PRIVACY" ? "#090d16" : "#ffffff"
 
         Image {
             id: wallpaperImage
             anchors.fill: parent
-            source: (root.privacyMode || wallpaperState === "PRIVACY") ? "" : "file:///home/anubhav/Pictures/Camera/white border.png"
+            source: (root.privacyMode || root.wallpaperState === "PRIVACY" || runtimeSettings.wallpaperImage === "") ? "" : ("file://" + runtimeSettings.wallpaperImage)
             fillMode: Image.PreserveAspectCrop
         }
 
         Rectangle {
             anchors.fill: parent
             color: "#000000"
-            opacity: root.privacyMode || wallpaperState === "PRIVACY" ? 0.95 : 0.0
+            opacity: root.privacyMode || root.wallpaperState === "PRIVACY" ? 0.95 : 0.0
         }
     }
 
     Item {
         id: leftStrip
+        visible: !root.privacyMode && root.lines.length > 0
         anchors.left: parent.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -230,8 +226,9 @@ WallpaperItem {
             Repeater {
                 model: 8
                 Rectangle {
+                    required property int index
                     width: 3
-                    height: (Math.sin(playbackTime * 3 + index * 0.8) + 1.2) * 16
+                    height: root.isPlaying ? ((Math.sin(root.playbackTime * 3 + index * 0.8) + 1.2) * 16) : 8
                     color: "#0284c7"
                     opacity: 0.8
                     radius: 1.5
@@ -242,6 +239,7 @@ WallpaperItem {
 
     Item {
         id: rightStrip
+        visible: !root.privacyMode && root.lines.length > 0
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
@@ -253,9 +251,10 @@ WallpaperItem {
             Repeater {
                 model: 5
                 Text {
+                    required property int index
                     text: "0" + (index + 1)
                     color: index === 0 ? "#0f172a" : "#64748b"
-                    font.family: fontFamily
+                    font.family: root.fontFamily
                     font.pixelSize: index === 0 ? 13 : 10
                     font.weight: index === 0 ? Font.Bold : Font.Normal
                 }
@@ -265,6 +264,7 @@ WallpaperItem {
 
     Item {
         id: lyricColumnContainer
+        visible: !root.privacyMode && (root.useABCDFixture || (root.lines && root.lines.length > 0))
         x: parent.width * 0.54
         y: parent.height * 0.02
         width: parent.width * 0.36
@@ -304,9 +304,7 @@ WallpaperItem {
                     bestMid = i + 1
                 }
             }
-            var line1 = words.slice(0, bestMid).join(" ")
-            var line2 = words.slice(bestMid).join(" ")
-            return { text: line1 + "\n" + line2, lineCount: 2 }
+            return { text: words.slice(0, bestMid).join(" ") + "\n" + words.slice(bestMid).join(" "), lineCount: 2 }
         }
 
         function computeSettled(a) {
@@ -317,21 +315,23 @@ WallpaperItem {
             for (var slot = 0; slot < 13; slot++) {
                 var k = slot - 6
                 var absK = Math.min(6, Math.abs(k))
-                var basePx = sizeLadder[absK]
+                var basePx = root.sizeLadder[absK]
                 var lyricIdx = a + k
-                var rawText = root.useABCDFixture ? "ABCD ABCD ABCD ABCD ABCD ABCD" : (lyricIdx >= 0 && lyricIdx < root.fakeLyrics.length ? root.fakeLyrics[lyricIdx].text : "")
+                var rawText = root.useABCDFixture
+                    ? "ABCD ABCD ABCD ABCD ABCD ABCD"
+                    : (lyricIdx >= 0 && lyricIdx < root.lines.length ? (root.lines[lyricIdx].text || "") : "")
                 var formatted = formatLyricText(rawText, basePx, usableW)
                 slotData.push({
                     text: formatted.text,
                     lineCount: formatted.lineCount,
                     px: basePx,
-                    valid: (lyricIdx >= 0 && lyricIdx < root.fakeLyrics.length) || root.useABCDFixture
+                    valid: (lyricIdx >= 0 && lyricIdx < root.lines.length) || root.useABCDFixture
                 })
             }
 
             var heights = []
-            for (var slot = 0; slot < 13; slot++) {
-                heights.push(slotData[slot].lineCount * 1.20 * slotData[slot].px)
+            for (var s = 0; s < 13; s++) {
+                heights.push(slotData[s].lineCount * 1.20 * slotData[s].px)
             }
 
             var yCenter = root.height * 0.275 - lyricColumnContainer.y
@@ -339,34 +339,32 @@ WallpaperItem {
             centerYs[6] = yCenter
 
             var curY = yCenter
-            for (var k = 0; k < 6; k++) {
-                var slotK = 6 + k
-                var slotNext = 6 + k + 1
-                var gap = 0.34 * Math.min(sizeLadder[Math.abs(k)], sizeLadder[Math.abs(k+1)])
+            for (var kd = 0; kd < 6; kd++) {
+                var slotK = 6 + kd
+                var slotNext = 6 + kd + 1
+                var gap = 0.34 * Math.min(root.sizeLadder[Math.abs(kd)], root.sizeLadder[Math.abs(kd + 1)])
                 curY += (heights[slotK] / 2) + gap + (heights[slotNext] / 2)
                 centerYs[slotNext] = curY
             }
 
             curY = yCenter
-            for (var k = 0; k > -6; k--) {
-                var slotK = 6 + k
-                var slotPrev = 6 + k - 1
-                var gap = 0.34 * Math.min(sizeLadder[Math.abs(k)], sizeLadder[Math.abs(k-1)])
-                curY -= (heights[slotK] / 2) + gap + (heights[slotPrev] / 2)
+            for (var ku = 0; ku > -6; ku--) {
+                var slotKu = 6 + ku
+                var slotPrev = 6 + ku - 1
+                var gapU = 0.34 * Math.min(root.sizeLadder[Math.abs(ku)], root.sizeLadder[Math.abs(ku - 1)])
+                curY -= (heights[slotKu] / 2) + gapU + (heights[slotPrev] / 2)
                 centerYs[slotPrev] = curY
             }
 
-            for (var slot = 0; slot < 13; slot++) {
-                var k = slot - 6
-                var absK = Math.min(6, Math.abs(k))
-                var opVal = opacityLadder[absK]
-                var topY = centerYs[slot] - (heights[slot] / 2)
+            for (var idx = 0; idx < 13; idx++) {
+                var ki = idx - 6
+                var absKi = Math.min(6, Math.abs(ki))
                 items.push({
-                    y: topY,
-                    pixelSize: slotData[slot].px,
-                    opacity: opVal,
-                    text: slotData[slot].text,
-                    valid: slotData[slot].valid
+                    y: centerYs[idx] - (heights[idx] / 2),
+                    pixelSize: slotData[idx].px,
+                    opacity: root.opacityLadder[absKi],
+                    text: slotData[idx].text,
+                    valid: slotData[idx].valid
                 })
             }
             return items
@@ -375,12 +373,11 @@ WallpaperItem {
         function updateLayout() {
             if (root.lyricMode === "plain") {
                 for (var i = 0; i < lineRepeater.count; i++) {
-                    var item = lineRepeater.itemAt(i)
+                    var item = lineRepeater.itemAt(i) as LyricLineText
                     if (!item) continue
-                    var plainIdx = i
-                    var txt = (plainIdx < root.fakeLyrics.length) ? root.fakeLyrics[plainIdx].text : ""
+                    var txt = (i < root.lines.length) ? (root.lines[i].text || "") : ""
                     item.textVal = txt
-                    item.validVal = (plainIdx < root.fakeLyrics.length)
+                    item.validVal = (i < root.lines.length)
                     item.pixelSizeVal = 17
                     item.opacityVal = item.validVal ? 0.85 : 0.0
                     item.y = i * 28
@@ -394,66 +391,74 @@ WallpaperItem {
             var L0 = computeSettled(a0)
             var L1 = computeSettled(a1)
 
-            for (var i = 0; i < lineRepeater.count; i++) {
-                var item = lineRepeater.itemAt(i)
-                if (!item) continue
-                var item0 = L0[i]
-                var item1 = L1[i]
+            for (var j = 0; j < lineRepeater.count; j++) {
+                var rItem = lineRepeater.itemAt(j) as LyricLineText
+                if (!rItem) continue
+                var item0 = L0[j]
+                var item1 = L1[j]
 
-                item.y = item0.y + (item1.y - item0.y) * p
-                item.pixelSizeVal = item0.pixelSize + (item1.pixelSize - item0.pixelSize) * p
-                item.opacityVal = item0.opacity + (item1.opacity - item0.opacity) * p
-                item.textVal = item1.text
-                item.validVal = item1.valid
+                rItem.y = item0.y + (item1.y - item0.y) * p
+                rItem.pixelSizeVal = item0.pixelSize + (item1.pixelSize - item0.pixelSize) * p
+                rItem.opacityVal = item0.opacity + (item1.opacity - item0.opacity) * p
+                rItem.textVal = item1.text
+                rItem.validVal = item1.valid
             }
+        }
+
+        component LyricLineText: Text {
+            property real pixelSizeVal: 12
+            property real opacityVal: 0.0
+            property string textVal: ""
+            property bool validVal: false
+
+            anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
+            y: 0
+            width: parent ? parent.width : 0
+            text: textVal
+            color: root.textColor
+            font.family: root.fontFamily
+            font.pixelSize: pixelSizeVal
+            font.weight: root.fontWeightVal
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+            elide: Text.ElideNone
+            opacity: validVal ? opacityVal : 0.0
         }
 
         Repeater {
             id: lineRepeater
             model: 13
-            delegate: Text {
-                property real pixelSizeVal: 12
-                property real opacityVal: 0.0
-                property string textVal: ""
-                property bool validVal: false
-
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 0
-                width: parent.width
-                text: textVal
-                color: root.textColor
-                font.family: root.fontFamily
-                font.pixelSize: pixelSizeVal
-                font.weight: root.fontWeightVal
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                maximumLineCount: 2
-                elide: Text.ElideNone
-                opacity: validVal ? opacityVal : 0.0
-            }
+            delegate: LyricLineText {}
         }
 
-        Component.onCompleted: {
-            updateLayout()
-        }
+        Component.onCompleted: updateLayout()
     }
 
-    Item {
-        anchors.fill: parent
-        visible: debugOverlay
-
-        Rectangle {
-            x: parent.width * 0.54
-            y: parent.height * 0.02
-            width: parent.width * 0.36
-            height: parent.height * 0.52
-            color: "transparent"
-            border.color: "#ef4444"
-            border.width: 2
+    Rectangle {
+        visible: root.debugOverlay
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 16
+        width: 190
+        height: 50
+        color: "#cc000000"
+        radius: 6
+        border.color: "#33ffffff"
+        border.width: 1
+        Column {
+            anchors.centerIn: parent
+            spacing: 2
             Text {
-                text: "Text Column (tilted -6°, center X:0.72, width:0.36, right edge:0.90)"
-                color: "#ef4444"
-                font.pixelSize: 12
+                text: "WS: " + (root.wsConnected ? "connected" : "disconnected")
+                color: root.wsConnected ? "#4ade80" : "#f87171"
+                font.pixelSize: 11
+                font.bold: true
+            }
+            Text {
+                text: "lines: " + (root.lines ? root.lines.length : 0)
+                color: "#e2e8f0"
+                font.pixelSize: 10
             }
         }
     }

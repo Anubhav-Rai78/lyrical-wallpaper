@@ -1,4 +1,4 @@
-"""mpv IPC playback controller."""
+"""mpv IPC playback & silent synced-lyrics controller."""
 from __future__ import annotations
 
 import json
@@ -7,13 +7,13 @@ import os
 import socket
 import subprocess
 import time
-from pathlib import Path
 from typing import Any
 
-logger = logging.getLogger("lyricwalld.player")
+from lyricwalld.config import get_cache_dir, get_runtime_dir, save_config
 
-from lyricwalld.config import get_runtime_dir
+logger = logging.getLogger("lyricwalld.player")
 MPV_SOCKET = str(get_runtime_dir() / "mpv.sock")
+
 
 class MPVPlayer:
     def __init__(self, socket_path: str = MPV_SOCKET) -> None:
@@ -21,15 +21,36 @@ class MPVPlayer:
         self.process: subprocess.Popen[str] | None = None
         self.privacy_mode = False
         self.script_mode = "romanized"
-        self.queue = [{"index": 0, "title": "Default Track", "artist": "LyricWall Artist", "duration_ms": 210000, "lyric_mode": "synced"}]
+        self.queue: list[dict[str, Any]] = []
         self.current_index = 0
-        self.romanizer_backend = "auto" 
-
+        self.romanizer_backend = "auto"
+        self.audio_enabled = False
+        self.auto_next = True
+        self.loop_queue = False
+        self.position_ms = 0.0
+        self.duration_ms = 210000.0
+        self.playing = False
+        self.paused = False
+        self.current_lines: list[dict[str, Any]] = []
+        self.last_error = ""
+        self._last_tick_time = time.time()
+        try:
+            if os.path.exists(self.socket_path):
+                os.unlink(self.socket_path)
+        except Exception:
+            pass
 
     def start_daemon(self, initial_urls: list[str] | None = None) -> bool:
+        if not self.audio_enabled:
+            logger.info("Audio is disabled; skipping mpv start.")
+            return False
         if self.is_running():
-            logger.info("mpv is already running.")
             return True
+
+        try:
+            subprocess.run(["pkill", "-f", f"mpv.*{self.socket_path}"], check=False, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
 
         if os.path.exists(self.socket_path):
             try:
@@ -41,10 +62,8 @@ class MPVPlayer:
             "mpv",
             "--idle=yes",
             "--no-video",
-
             "--load-scripts=no",
             "--no-input-terminal",
-
             f"--input-ipc-server={self.socket_path}",
             "--audio-display=no",
         ]
@@ -58,8 +77,7 @@ class MPVPlayer:
                 stderr=subprocess.DEVNULL,
                 text=True,
             )
-            # Wait for socket to appear
-            for _ in range(20):
+            for _ in range(25):
                 if os.path.exists(self.socket_path):
                     break
                 time.sleep(0.1)
@@ -67,6 +85,71 @@ class MPVPlayer:
         except Exception as exc:
             logger.error("Failed to start mpv process: %s", exc)
             return False
+
+    def _track_watch_url(self, track: dict[str, Any]) -> str:
+        url = str(track.get("url") or "").strip()
+        if url.startswith("http"):
+            return url
+        vid = str(track.get("id") or "").strip()
+        if vid:
+            return f"https://www.youtube.com/watch?v={vid}"
+        return ""
+
+    def set_audio(self, enabled: bool) -> bool:
+        self.audio_enabled = bool(enabled)
+        if self.audio_enabled:
+            if not self.is_running():
+                self.start_daemon()
+            if self.queue and 0 <= self.current_index < len(self.queue):
+                url = self._track_watch_url(self.queue[self.current_index])
+                if url:
+                    self.load_url(url)
+                    if self.position_ms > 0:
+                        time.sleep(0.2)
+                        self.seek(self.position_ms / 1000.0)
+                    if self.paused or not self.playing:
+                        self.command(["set_property", "pause", True])
+        else:
+            self.stop()
+        return True
+
+    def set_auto_next(self, enabled: bool) -> bool:
+        self.auto_next = bool(enabled)
+        return True
+
+    def set_loop_queue(self, enabled: bool) -> bool:
+        self.loop_queue = bool(enabled)
+        return True
+
+    def tick(self) -> None:
+        now = time.time()
+        dt = max(0.0, (now - self._last_tick_time) * 1000.0)
+        self._last_tick_time = now
+
+        if self.audio_enabled and self.is_running():
+            paused_prop = self.get_property("pause")
+            time_pos = self.get_property("time-pos")
+            duration = self.get_property("duration")
+            idle = self.get_property("idle-active")
+            if time_pos is not None:
+                self.position_ms = float(time_pos) * 1000.0
+            if duration is not None and float(duration) > 0:
+                self.duration_ms = float(duration) * 1000.0
+            if paused_prop is not None:
+                self.paused = bool(paused_prop)
+                self.playing = not self.paused and not bool(idle)
+            if self.playing and self.duration_ms > 0 and self.position_ms >= self.duration_ms - 400:
+                if self.auto_next:
+                    self.next_track()
+        else:
+            if self.playing and not self.paused:
+                self.position_ms += dt
+                if self.duration_ms > 0 and self.position_ms >= self.duration_ms:
+                    if self.auto_next:
+                        self.next_track()
+                    else:
+                        self.position_ms = self.duration_ms
+                        self.playing = False
 
     def is_running(self) -> bool:
         if not os.path.exists(self.socket_path):
@@ -103,6 +186,10 @@ class MPVPlayer:
 
     def stop(self) -> bool:
         success = self.command(["stop"])
+        try:
+            subprocess.run(["pkill", "-f", f"mpv.*{self.socket_path}"], check=False, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
         if self.process:
             try:
                 self.process.terminate()
@@ -118,66 +205,161 @@ class MPVPlayer:
         return success
 
     def pause(self) -> bool:
-        paused = self.get_property("pause")
-        return self.command(["set_property", "pause", not paused])
-
+        self.paused = not self.paused
+        self.playing = not self.paused
+        self._last_tick_time = time.time()
+        if self.audio_enabled and self.is_running():
+            paused_prop = self.get_property("pause")
+            if paused_prop is not None:
+                return self.command(["set_property", "pause", not bool(paused_prop)])
+        return True
 
     def seek(self, seconds: float) -> bool:
-        return self.command(["seek", seconds, "absolute"])
+        self.position_ms = max(0.0, float(seconds) * 1000.0)
+        self._last_tick_time = time.time()
+        if self.audio_enabled and self.is_running():
+            return self.command(["seek", float(seconds), "absolute"])
+        return True
 
     def play(self) -> bool:
-        return self.command(["set_property", "pause", False])
+        self.playing = True
+        self.paused = False
+        self._last_tick_time = time.time()
+        if self.audio_enabled:
+            if not self.is_running():
+                self.start_daemon()
+                if self.queue and 0 <= self.current_index < len(self.queue):
+                    url = self._track_watch_url(self.queue[self.current_index])
+                    if url:
+                        self.load_url(url)
+            else:
+                return self.command(["set_property", "pause", False])
+        return True
+
+    def _format_lines_for_script(self, track: dict[str, Any]) -> list[dict[str, Any]]:
+        orig = track.get("original_lines") or track.get("lines") or []
+        rom = track.get("romanized_lines")
+        chosen = rom if (self.script_mode == "romanized" and rom) else orig
+        formatted: list[dict[str, Any]] = []
+        for idx, line in enumerate(chosen):
+            if isinstance(line, str):
+                formatted.append({"t": idx * 5.0, "text": line})
+                continue
+            t_val = line.get("t")
+            if t_val is None and line.get("time_ms") is not None:
+                t_val = float(line["time_ms"]) / 1000.0
+            if t_val is None:
+                t_val = idx * 5.0
+            txt = (
+                line.get("romanized" if self.script_mode == "romanized" else "original")
+                or line.get("text")
+                or ""
+            )
+            formatted.append({"t": float(t_val), "text": str(txt)})
+        return formatted
+
+    def _resolve_track_lyrics(self, track: dict[str, Any]) -> None:
+        if track.get("original_lines"):
+            return
+        try:
+            from lyricwalld.resolve import resolve_video
+
+            entry = {
+                "id": track.get("id", ""),
+                "url": self._track_watch_url(track),
+                "title": track.get("title", ""),
+                "artist": track.get("artist", ""),
+                "duration": int(track.get("duration_ms", 210000) / 1000),
+            }
+            res = resolve_video(entry, force=False, no_cache=False)
+            raw_lines = res.get("lines") or []
+            status = res.get("status", "nothing")
+            if not raw_lines and res.get("plain_lyrics"):
+                raw_lines = [
+                    {"t": i * 4.0, "text": ln.strip()}
+                    for i, ln in enumerate(str(res["plain_lyrics"]).splitlines())
+                    if ln.strip()
+                ]
+            track["original_lines"] = raw_lines
+            track["romanized_lines"] = res.get("romanized_lines") or raw_lines
+            track["lyric_mode"] = "synced" if status == "synced" else ("plain" if raw_lines else "plain")
+        except Exception as exc:
+            logger.warning("Lyrics resolution failed for %s: %s", track.get("title"), exc)
+            track["original_lines"] = []
+            track["lyric_mode"] = "plain"
+
+    def _activate_track(self, index: int) -> bool:
+        if not self.queue:
+            return False
+        self.current_index = max(0, min(len(self.queue) - 1, int(index)))
+        track = self.queue[self.current_index]
+        self._resolve_track_lyrics(track)
+        self.duration_ms = float(track.get("duration_ms") or 210000.0)
+        self.position_ms = 0.0
+        self.playing = True
+        self.paused = False
+        self._last_tick_time = time.time()
+        self.current_lines = self._format_lines_for_script(track)
+        if not self.current_lines:
+            self.current_lines = [
+                {"t": 0.0, "text": track.get("title", "Unknown Track")},
+                {"t": 5.0, "text": f"No lyrics found on LRCLIB ({track.get('artist', 'YouTube')})"},
+            ]
+
+        if self.audio_enabled:
+            if not self.is_running():
+                self.start_daemon()
+            url = self._track_watch_url(track)
+            if url:
+                self.load_url(url)
+        return True
 
     def next_track(self) -> bool:
-        return self.command(["playlist-next"])
+        if not self.queue:
+            return False
+        nxt = self.current_index + 1
+        if nxt >= len(self.queue):
+            if self.loop_queue:
+                nxt = 0
+            else:
+                self.playing = False
+                return False
+        return self._activate_track(nxt)
 
     def prev_track(self) -> bool:
-        return self.command(["playlist-prev"])
+        if not self.queue:
+            return False
+        prv = max(0, self.current_index - 1)
+        return self._activate_track(prv)
 
     def load_url(self, url: str, append: bool = False) -> bool:
         flag = "append-play" if append else "replace"
         return self.command(["loadfile", url, flag])
 
     def get_status(self) -> dict[str, Any]:
-        if not self.is_running():
-            return {
-                "state": "stopped",
-                "time_pos": 0.0,
-                "duration": 0.0,
-                "media_title": "",
-                "filename": "",
-                "paused": False,
-                "volume": 100.0,
-            }
-
-        paused = bool(self.get_property("pause"))
-        time_pos = float(self.get_property("time-pos") or 0.0)
-        duration = float(self.get_property("duration") or 0.0)
-        media_title = str(self.get_property("media-title") or "")
-        filename = str(self.get_property("filename") or "")
-        idle = bool(self.get_property("idle-active"))
-        volume = float(self.get_property("volume") or 100.0)
-
-        if idle:
-            state = "idle"
-        elif paused:
-            state = "paused"
-        else:
-            state = "playing"
-
+        self.tick()
+        title = (
+            self.queue[self.current_index].get("title", "")
+            if self.queue and 0 <= self.current_index < len(self.queue)
+            else ""
+        )
+        state = "playing" if self.playing else ("paused" if self.paused else "stopped")
         return {
             "state": state,
-            "time_pos": time_pos,
-            "duration": duration,
-            "media_title": media_title,
-            "filename": filename,
-            "paused": paused,
-            "volume": volume,
+            "time_pos": self.position_ms / 1000.0,
+            "duration": self.duration_ms / 1000.0,
+            "media_title": title,
+            "filename": "",
+            "paused": self.paused,
+            "volume": 100.0 if self.audio_enabled else 0.0,
+            "audio_enabled": self.audio_enabled,
+            "auto_next": self.auto_next,
+            "position_ms": self.position_ms,
+            "duration_ms": self.duration_ms,
         }
 
-
     def set_privacy(self, active: bool) -> bool:
-        self.privacy_mode = active
+        self.privacy_mode = bool(active)
         return True
 
     def toggle_privacy(self) -> bool:
@@ -188,33 +370,92 @@ class MPVPlayer:
         m = mode.lower()
         if m in ("romanized", "original"):
             self.script_mode = m
+            if self.queue and 0 <= self.current_index < len(self.queue):
+                self.current_lines = self._format_lines_for_script(self.queue[self.current_index])
         return self.script_mode
 
     def toggle_script_mode(self) -> str:
-        if self.script_mode == "romanized":
-            self.script_mode = "original"
-        else:
-            self.script_mode = "romanized"
-        self.queue = [{"index": 0, "title": "Default Track", "artist": "LyricWall Artist", "duration_ms": 210000, "lyric_mode": "synced"}]
-        self.current_index = 0
-        self.romanizer_backend = "auto" 
-        return self.script_mode
+        return self.set_script_mode("original" if self.script_mode == "romanized" else "romanized")
 
+    def load_fallback_track(self) -> None:
+        fallback_json = get_cache_dir() / "fallback_track.json"
+        if fallback_json.exists():
+            try:
+                data = json.loads(fallback_json.read_text(encoding="utf-8"))
+                self.queue = [{
+                    "index": 0,
+                    "id": "4NRXx6U8ABQ",
+                    "url": data.get("url", "https://youtu.be/4NRXx6U8ABQ"),
+                    "title": data.get("title", "Offline / Secondary Fallback"),
+                    "artist": data.get("artist", "YouTube (4NRXx6U8ABQ)"),
+                    "duration_ms": data.get("duration_ms", 210000),
+                    "lyric_mode": "synced",
+                    "original_lines": data.get("lines", []),
+                    "fallback": True,
+                }]
+                self._activate_track(0)
+                return
+            except Exception:
+                pass
+        self.queue = [{
+            "index": 0,
+            "id": "4NRXx6U8ABQ",
+            "url": "https://youtu.be/4NRXx6U8ABQ",
+            "title": "Offline / Secondary Fallback",
+            "artist": "YouTube (4NRXx6U8ABQ)",
+            "duration_ms": 210000,
+            "lyric_mode": "plain",
+            "original_lines": [
+                {"t": 0.0, "text": "Offline secondary fallback track active."},
+                {"t": 10.0, "text": "Connect to internet or load a valid YouTube URL."},
+            ],
+            "fallback": True,
+        }]
+        self._activate_track(0)
 
     def load_playlist(self, source: str) -> bool:
-        self.queue = [{"index": 0, "title": source, "artist": "Stream/Playlist", "duration_ms": 200000, "lyric_mode": "synced"}]
-        self.current_index = 0
-        if self.is_running():
-            return self.load_url(source)
-        return True
+        from lyricwalld.playlist import fetch_playlist, parse_playlist_entries
+
+        self.last_error = ""
+        try:
+            save_config({"last_playlist_url": source})
+        except Exception:
+            pass
+
+        entries = []
+        if source and ("youtube.com" in source or "youtu.be" in source or "http" in source):
+            try:
+                raw = fetch_playlist(source)
+                entries = parse_playlist_entries(raw)
+            except Exception as exc:
+                self.last_error = f"Playlist fetch failed ({exc}); using secondary fallback."
+
+        if not entries:
+            self.load_fallback_track()
+            return True
+
+        self.queue = []
+        for idx, entry in enumerate(entries):
+            vid = entry.get("id") or ""
+            self.queue.append({
+                "index": idx,
+                "id": vid,
+                "url": entry.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else source),
+                "title": entry.get("title", "Unknown"),
+                "artist": entry.get("artist") or entry.get("uploader") or "YouTube",
+                "duration_ms": int((entry.get("duration") or 200) * 1000),
+                "lyric_mode": "synced",
+            })
+        return self._activate_track(0)
 
     def play_index(self, index: int) -> bool:
-        self.current_index = index
-        if not self.is_running():
-            return True
-        return self.command(["playlist-play-index", index])
+        return self._activate_track(int(index))
 
     def resolve_all(self) -> bool:
+        for idx, track in enumerate(self.queue):
+            self._resolve_track_lyrics(track)
+            if idx == self.current_index:
+                self.current_lines = self._format_lines_for_script(track)
         return True
 
     def set_romanizer(self, backend: str) -> bool:
