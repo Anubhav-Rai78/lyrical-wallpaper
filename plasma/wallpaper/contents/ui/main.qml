@@ -280,6 +280,7 @@ WallpaperItem {
             id: measurer
             font.family: root.fontFamily
             font.weight: root.fontWeightVal
+            font.hintingPreference: Font.PreferNoHinting
         }
 
         function formatLyricText(rawText, basePx, usableW) {
@@ -416,9 +417,13 @@ WallpaperItem {
             width: parent ? parent.width : 0
             text: textVal
             color: root.textColor
+            renderType: Text.QtRendering
+            antialiasing: true
+            smooth: true
             font.family: root.fontFamily
-            font.pixelSize: pixelSizeVal
+            font.pixelSize: Math.round(pixelSizeVal * 2) / 2
             font.weight: root.fontWeightVal
+            font.hintingPreference: Font.PreferNoHinting
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
             maximumLineCount: 2
