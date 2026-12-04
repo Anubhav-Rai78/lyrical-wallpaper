@@ -62,7 +62,7 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
         res = None
         try:
             if isinstance(prov, YTCaptionsProvider):
-                res = prov.fetch_video(video_url)
+                res = prov.fetch_video(video_url, title=title)
             else:
                 res = prov.fetch(artist, track, duration, title)
         except Exception as exc:

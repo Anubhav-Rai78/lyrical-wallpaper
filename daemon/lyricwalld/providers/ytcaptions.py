@@ -1,4 +1,4 @@
-"""YouTube captions fallback provider."""
+"""YouTube manual & auto-generated captions fallback provider."""
 from __future__ import annotations
 
 import logging
@@ -11,12 +11,23 @@ from lyricwalld.providers.base import BaseProvider
 
 logger = logging.getLogger("lyricwalld.providers.ytcaptions")
 
+
+def _parse_timestamp(ts: str) -> float:
+    ts = ts.strip().split()[0]
+    bits = ts.replace(",", ".").split(":")
+    if len(bits) == 3:
+        return float(bits[0]) * 3600.0 + float(bits[1]) * 60.0 + float(bits[2])
+    if len(bits) == 2:
+        return float(bits[0]) * 60.0 + float(bits[1])
+    return 0.0
+
+
 def parse_vtt(vtt_text: str) -> list[dict[str, Any]]:
-    lines = []
-    seen = set()
-    for block in vtt_text.split("\n\n"):
+    """Parse VTT subtitles/auto-captions into clean, deduplicated, monotonic timed lines."""
+    raw_entries: list[tuple[float, str]] = []
+    for block in re.split(r"\r?\n\r?\n", vtt_text):
         block = block.strip()
-        if not block:
+        if not block or block.startswith(("WEBVTT", "Kind:", "Language:", "NOTE")):
             continue
         sub_lines = block.splitlines()
         time_line_idx = -1
@@ -26,33 +37,60 @@ def parse_vtt(vtt_text: str) -> list[dict[str, Any]]:
                 break
         if time_line_idx == -1:
             continue
-        
-        time_str = sub_lines[time_line_idx]
-        parts = time_str.split("-->")
+
+        parts = sub_lines[time_line_idx].split("-->")
         if len(parts) != 2:
             continue
-        
-        def parse_timestamp(ts: str) -> float:
-            ts = ts.strip().split()[0]
-            bits = ts.replace(",", ".").split(":")
-            if len(bits) == 3:
-                return float(bits[0]) * 3600 + float(bits[1]) * 60 + float(bits[2])
-            elif len(bits) == 2:
-                return float(bits[0]) * 60 + float(bits[1])
-            return 0.0
 
         try:
-            start_t = parse_timestamp(parts[0])
+            start_t = _parse_timestamp(parts[0])
         except Exception:
             continue
-            
-        text_content = "\n".join(sub_lines[time_line_idx + 1:])
-        text_content = re.sub(r"<[^>]+>", "", text_content).strip()
-        if text_content and text_content not in seen:
-            seen.add(text_content)
-            lines.append({"t": start_t, "text": text_content})
-            
+
+        for raw_ln in sub_lines[time_line_idx + 1:]:
+            cleaned = re.sub(r"<[^>]+>", "", raw_ln)
+            cleaned = re.sub(r"\[(?:Music|Applause|Cheering|Laughter)\]", "", cleaned, flags=re.IGNORECASE)
+            cleaned = re.sub(r"\s+", " ", cleaned).strip()
+            if cleaned:
+                raw_entries.append((start_t, cleaned))
+
+    # Deduplicate rolling auto-caption lines while keeping monotonic timestamps
+    lines: list[dict[str, Any]] = []
+    last_text = ""
+    last_t = -1.0
+    for start_t, txt in raw_entries:
+        if txt == last_text:
+            continue
+        # Skip partial prefix duplicates emitted by YouTube live-scroll VTT
+        if lines and last_text and txt.startswith(last_text) and (start_t - last_t) < 2.5:
+            lines[-1]["text"] = txt
+            last_text = txt
+            continue
+        if lines and last_text and last_text.endswith(txt) and (start_t - last_t) < 2.5:
+            continue
+        t_clamped = max(start_t, last_t + 0.05) if last_t >= 0 else start_t
+        lines.append({"t": round(t_clamped, 3), "text": txt})
+        last_text = txt
+        last_t = t_clamped
+
     return lines
+
+
+def _pick_best_vtt(vtt_files: list[Path]) -> Path:
+    def score(p: Path) -> tuple[int, int]:
+        name = p.name.lower()
+        # Prefer original/English/Hindi tracks first, then any available caption track
+        lang_rank = 0
+        if ".en." in name or ".en-" in name:
+            lang_rank = 3
+        elif ".hi." in name or ".hi-" in name:
+            lang_rank = 2
+        else:
+            lang_rank = 1
+        return (lang_rank, p.stat().st_size)
+
+    return max(vtt_files, key=score)
+
 
 class YTCaptionsProvider(BaseProvider):
     name = "ytcaptions"
@@ -60,7 +98,7 @@ class YTCaptionsProvider(BaseProvider):
     def fetch(self, artist: str, track: str, duration: float, title: str) -> dict[str, Any] | None:
         return None
 
-    def fetch_video(self, video_url: str) -> dict[str, Any] | None:
+    def fetch_video(self, video_url: str, title: str = "") -> dict[str, Any] | None:
         if not video_url:
             return None
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -69,39 +107,35 @@ class YTCaptionsProvider(BaseProvider):
                 cmd = [
                     "yt-dlp",
                     "--skip-download",
+                    "--no-playlist",
                     "--write-subs",
                     "--write-auto-subs",
+                    "--sub-langs", "en.*,hi.*,ja.*,ko.*,es.*,all",
                     "--sub-format", "vtt",
                     "-o", str(tmp_path / "sub"),
                     video_url,
                 ]
-                subprocess.run(cmd, text=True, capture_output=True, timeout=15, check=True)
-                
-                vtt_files = list(tmp_path.glob("*.vtt"))
+                subprocess.run(cmd, text=True, capture_output=True, timeout=25, check=False)
+
+                vtt_files = [p for p in tmp_path.glob("*.vtt") if p.stat().st_size > 0]
                 if not vtt_files:
                     return None
-                    
-                vtt_path = vtt_files[0]
+
+                vtt_path = _pick_best_vtt(vtt_files)
                 content = vtt_path.read_text(encoding="utf-8", errors="ignore")
                 lines = parse_vtt(content)
-                
-                if len(lines) >= 10:
-                    last_t = -1.0
-                    monotonic = True
-                    for l in lines:
-                        if l["t"] < last_t:
-                            monotonic = False
-                            break
-                        last_t = l["t"]
-                    if monotonic:
-                        return {
+
+                if len(lines) >= 4:
+                    return {
+                        "source": "ytcaptions",
+                        "synced": True,
+                        "lines": lines,
+                        "candidate": {
+                            "name": title or vtt_path.stem,
+                            "vtt": vtt_path.name,
                             "source": "ytcaptions",
-                            "synced": True,
-                            "lines": lines,
-                            "candidate": {"vtt": vtt_path.name},
-                        }
+                        },
+                    }
             except Exception as exc:
                 logger.error("ytcaptions extraction error for %s: %s", video_url, exc)
         return None
-
-

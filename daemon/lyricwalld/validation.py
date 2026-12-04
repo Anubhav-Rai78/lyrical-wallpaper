@@ -4,6 +4,7 @@ from __future__ import annotations
 import difflib
 import re
 from typing import Any
+from lyricwalld.metadata import clean_title
 
 VERSION_MARKERS = {
     "live", "cover", "remix", "slowed", "sped up", "8d", "nightcore", "reverb", "lofi", "karaoke", "instrumental"
@@ -40,7 +41,12 @@ def validate_candidate(video_entry: dict[str, Any], candidate: dict[str, Any], l
         score_art_track = fuzzy_match_score(f"{artist} {track}", f"{c_artist} {c_title}")
         best_score = max(best_score, score_art_track)
 
-    if best_score < 70.0:
+    cleaned_v = clean_title(v_title)
+    if cleaned_v:
+        best_score = max(best_score, fuzzy_match_score(cleaned_v, c_title))
+
+    is_yt_captions = candidate.get("source") == "ytcaptions" or bool(candidate.get("vtt"))
+    if not is_yt_captions and best_score < 70.0:
         return False
         
     # 1. Duration check: max(12s, 8% of video duration), relaxed if title match is high
