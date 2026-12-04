@@ -223,6 +223,8 @@ class WebSocketSnapshotServer:
                             self.player.seek(float(pos) / 1000.0)
                         elif data.get("position") is not None:
                             self.player.seek(float(data["position"]))
+                        elif data.get("seconds") is not None:
+                            self.player.seek(float(data["seconds"]))
                     elif action == "privacy":
                         priv = data.get("privacy") if "privacy" in data else data.get("enabled")
                         if priv is not None:

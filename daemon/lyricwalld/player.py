@@ -140,24 +140,38 @@ class MPVPlayer:
         self._last_tick_time = time.time()
 
         if self.audio_enabled and os.path.exists(self.socket_path):
-            was_playing = self.playing
             paused_prop = self.get_property("pause")
             time_pos = self.get_property("time-pos")
             duration = self.get_property("duration")
             idle = self.get_property("idle-active")
+            eof_prop = self.get_property("eof-reached")
+            is_idle = bool(idle)
+
             if time_pos is not None:
-                self.position_ms = float(time_pos) * 1000.0
+                if not is_idle:
+                    self._mpv_started_current = True
+                pending_seek = getattr(self, "_pending_seek_sec", None)
+                if pending_seek is not None and not is_idle:
+                    self._pending_seek_sec = None
+                    self.command(["seek", float(pending_seek), "absolute"])
+                    self.position_ms = float(pending_seek) * 1000.0
+                else:
+                    self.position_ms = float(time_pos) * 1000.0
                 self._sync_mono_anchor(self.position_ms)
+
             if duration is not None and float(duration) > 0:
                 self.duration_ms = float(duration) * 1000.0
             if paused_prop is not None:
                 self.paused = bool(paused_prop)
-            is_idle = bool(idle)
-            self.playing = not self.paused and not is_idle
-            # Trigger next track both near EOF and immediately when mpv transitions to idle at song end
-            near_end = self.duration_ms > 0 and self.position_ms >= self.duration_ms - 350
-            ended_idle = is_idle and was_playing and not self.paused and not getattr(self, "_stopped_by_user", False)
-            if (near_end or ended_idle) and self.auto_next:
+
+            started = bool(getattr(self, "_mpv_started_current", False))
+            # Stay in "playing" state while mpv buffers a newly activated track
+            self.playing = not self.paused and (not is_idle or not started)
+
+            near_end = started and self.duration_ms > 0 and self.position_ms >= self.duration_ms - 350
+            is_eof = started and bool(eof_prop)
+            ended_idle = started and is_idle and not self.paused and not getattr(self, "_stopped_by_user", False)
+            if (near_end or is_eof or ended_idle) and self.auto_next:
                 self.next_track()
         else:
             if self.playing and not self.paused:
@@ -236,11 +250,16 @@ class MPVPlayer:
         return True
 
     def seek(self, seconds: float) -> bool:
-        self._sync_mono_anchor(max(0.0, float(seconds)) * 1000.0)
-        self.position_ms = max(0.0, float(seconds) * 1000.0)
+        sec = max(0.0, float(seconds))
+        self._sync_mono_anchor(sec * 1000.0)
+        self.position_ms = sec * 1000.0
         self._last_tick_time = time.time()
         if self.audio_enabled and os.path.exists(self.socket_path):
-            return self.command(["seek", float(seconds), "absolute"])
+            if self.get_property("time-pos") is None:
+                self._pending_seek_sec = sec
+                return True
+            self._pending_seek_sec = None
+            return self.command(["seek", sec, "absolute"])
         return True
 
     def play(self) -> bool:
@@ -400,6 +419,8 @@ class MPVPlayer:
             self._track_generation += 1
             gen = self._track_generation
             self._stopped_by_user = False
+            self._mpv_started_current = False
+            self._pending_seek_sec = None
             self.current_index = int(index) % n
             track = self.queue[self.current_index]
 
