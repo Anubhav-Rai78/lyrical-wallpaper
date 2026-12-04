@@ -112,7 +112,7 @@ class YTCaptionsProvider(BaseProvider):
                     "--write-subs",
                     "--write-auto-subs",
                     "--ignore-errors",
-                    "--sub-langs", "en.*,hi.*,all",
+                    "--sub-langs", "hi.*,pa.*,ur.*,kn.*,ta.*,te.*,bn.*,en.*",
                     "--sub-format", "vtt",
                     "-o", str(tmp_path / "sub"),
                     video_url,

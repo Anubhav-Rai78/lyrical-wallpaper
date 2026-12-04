@@ -1,49 +1,52 @@
-"""Cache-first lyric resolver with multi-provider fallbacks and validation."""
+"""Cache-first lyric resolver with multi-provider fallbacks and local Whisper ASR."""
 from __future__ import annotations
 
 import argparse
 import json
 import logging
-import sys
 from typing import Any
 from lyricwalld.config import load_config
 from lyricwalld.cache import load_cache, save_cache
-from lyricwalld.metadata import extract_artist_track, clean_title
+from lyricwalld.metadata import extract_artist_track
 from lyricwalld.validation import validate_candidate
 from lyricwalld.providers.lrclib import LRCLIBProvider
 from lyricwalld.providers.karalyr import KaralyrProvider
 from lyricwalld.providers.syncedlyrics_provider import SyncedLyricsProvider
+from lyricwalld.providers.yt_transcript_api import YTTranscriptAPIProvider
 from lyricwalld.providers.ytcaptions import YTCaptionsProvider
+from lyricwalld.providers.whisper_asr import WhisperASRProvider
 from lyricwalld.romanize import romanize_text
 
 logger = logging.getLogger("lyricwalld.resolve")
+
 
 def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bool = False) -> dict[str, Any]:
     vid_id = video_entry.get("id") or ""
     if not vid_id:
         vid_id = video_entry.get("title", "unknown")
 
-    # 1. Check cache first (unless force or no_cache)
     config = load_config()
     ttl = config.get("negative_ttl_hours", 24)
     if not no_cache:
         cached = load_cache(vid_id, ttl_hours=ttl, force=force)
-        if cached:
+        if cached and cached.get("status") != "nothing":
             return cached
 
     artist, track = extract_artist_track(video_entry)
     duration = video_entry.get("duration") or 0
     title = video_entry.get("title") or ""
-    video_url = f"https://www.youtube.com/watch?v={vid_id}" if not vid_id.startswith("http") else vid_id
+    video_url = video_entry.get("url") or (f"https://www.youtube.com/watch?v={vid_id}" if not str(vid_id).startswith("http") else vid_id)
 
     providers = [
-        LRCLIBProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),
-        KaralyrProvider(),
-        SyncedLyricsProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),
+        LRCLIBProvider(timeout=config.get("timeout_seconds", 6), delay=0.35),
+        SyncedLyricsProvider(timeout=config.get("timeout_seconds", 6), delay=0.35),
+        KaralyrProvider(timeout=config.get("timeout_seconds", 5)),
+        YTTranscriptAPIProvider(),
         YTCaptionsProvider(),
+        WhisperASRProvider(),
     ]
 
-    result_record = {
+    result_record: dict[str, Any] = {
         "video_id": vid_id,
         "title": title,
         "artist": artist,
@@ -57,11 +60,10 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
 
     has_network_error = False
 
-    # Try providers in configured order
     for prov in providers:
         res = None
         try:
-            if isinstance(prov, YTCaptionsProvider):
+            if isinstance(prov, (YTTranscriptAPIProvider, YTCaptionsProvider, WhisperASRProvider)):
                 res = prov.fetch_video(video_url, title=title)
             else:
                 res = prov.fetch(artist, track, duration, title)
@@ -74,21 +76,14 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
             candidate = res.get("candidate", {})
             synced = res.get("synced", False)
 
-            # Validate candidate
             if validate_candidate(video_entry, candidate, lines):
                 original_lines = []
                 romanized_lines = []
-                for l in lines:
-                    txt = l.get("text", "")
-                    rom = romanize_text(txt) if txt != romanize_text(txt) else ""
-                    original_lines.append({
-                        "t": l.get("t", 0.0),
-                        "text": txt,
-                    })
-                    romanized_lines.append({
-                        "t": l.get("t", 0.0),
-                        "text": rom if rom else txt,
-                    })
+                for ln in lines:
+                    txt = ln.get("text", "")
+                    rom = romanize_text(txt)
+                    original_lines.append({"t": ln.get("t", 0.0), "text": txt})
+                    romanized_lines.append({"t": ln.get("t", 0.0), "text": rom if rom else txt})
 
                 status = "synced" if synced else "plain"
                 result_record.update({
@@ -109,6 +104,7 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
         save_cache(vid_id, result_record)
     return result_record
 
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Resolve lyrics for a video entry")
     parser.add_argument("video_id", help="YouTube video ID or URL")
@@ -123,6 +119,6 @@ def main() -> int:
     print(json.dumps(res, indent=2, ensure_ascii=False))
     return 0
 
+
 if __name__ == "__main__":
     raise SystemExit(main())
-

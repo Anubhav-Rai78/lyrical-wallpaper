@@ -61,11 +61,13 @@ def build_search_queries(artist: str, track: str, title: str) -> list[str]:
             pipe_combo = f"{segs[0]} {segs[1]}".strip()
 
     for q in (
+        pipe_combo if (pipe_combo and len(c_title.split()) == 1) else "",
+        f"{artist} {c_track}".strip() if (artist and c_track and len(c_title.split()) > 1) else "",
+        c_title if len(c_title.split()) > 1 else "",
+        pipe_combo,
         f"{artist} {c_track}".strip() if artist and c_track else "",
         c_title,
-        pipe_combo,
         c_track,
-        title.strip(),
     ):
         q_norm = re.sub(r"\s+", " ", q).strip()
         if q_norm and len(q_norm) >= 2 and q_norm not in queries:
