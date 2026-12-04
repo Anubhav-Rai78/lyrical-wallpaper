@@ -491,15 +491,26 @@ class MPVPlayer:
         self.queue = []
         for idx, entry in enumerate(entries):
             vid = entry.get("id") or ""
-            self.queue.append({
+            item = {
                 "index": idx,
                 "id": vid,
                 "url": entry.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else source),
                 "title": entry.get("title", "Unknown"),
                 "artist": entry.get("artist") or entry.get("uploader") or "YouTube",
                 "duration_ms": int((entry.get("duration") or 200) * 1000),
-                "lyric_mode": "synced",
-            })
+                "lyric_mode": "pending",
+            }
+            if self._apply_cached_if_available(item):
+                pass
+            self.queue.append(item)
+
+        def _prefetch_queue() -> None:
+            for i, tr in enumerate(list(self.queue)):
+                if i == self.current_index or tr.get("original_lines"):
+                    continue
+                self._resolve_track_lyrics(tr, force=False)
+
+        threading.Thread(target=_prefetch_queue, daemon=True).start()
         return self._activate_track(0)
 
     def play_index(self, index: int) -> bool:

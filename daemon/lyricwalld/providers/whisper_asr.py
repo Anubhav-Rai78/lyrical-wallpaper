@@ -43,6 +43,7 @@ class WhisperASRProvider(BaseProvider):
                 cmd = [
                     "yt-dlp",
                     "--no-playlist",
+                    "--extractor-args", "youtube:player_client=android,web",
                     "-f", "worstaudio[ext=m4a]/worstaudio/bestaudio",
                     "--max-filesize", "30M",
                     "-o", str(audio_out),

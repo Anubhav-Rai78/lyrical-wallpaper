@@ -108,6 +108,7 @@ class YTCaptionsProvider(BaseProvider):
                     "yt-dlp",
                     "--skip-download",
                     "--no-playlist",
+                    "--extractor-args", "youtube:player_client=android,web",
                     "--write-subs",
                     "--write-auto-subs",
                     "--ignore-errors",
