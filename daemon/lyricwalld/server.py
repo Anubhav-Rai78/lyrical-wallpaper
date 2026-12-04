@@ -11,6 +11,7 @@ from typing import Any
 import websockets
 from lyricwalld.config import get_config_dir
 from lyricwalld.player import MPVPlayer
+from lyricwalld.http_api import LocalHttpApiServer
 
 logger = logging.getLogger("lyricwalld.server")
 
@@ -62,6 +63,7 @@ class WebSocketSnapshotServer:
         self.clients: set[Any] = set()
         self._server = None
         self._task = None
+        self.http_api = LocalHttpApiServer(player, self.token)
 
     async def register(self, websocket: Any) -> bool:
         try:
@@ -196,6 +198,7 @@ class WebSocketSnapshotServer:
                             *[client.send(payload) for client in webs],
                             return_exceptions=True
                         )
+                    await self.http_api.broadcast_sse(snapshot)
             except Exception as exc:
                 logger.error("Error in broadcast loop: %s", exc)
             await asyncio.sleep(1.0)
@@ -203,6 +206,7 @@ class WebSocketSnapshotServer:
     async def start(self) -> None:
         logger.info("Starting WebSocket server on ws://%s:%d", self.host, self.port)
         self._server = await websockets.serve(self.handler, self.host, self.port)
+        await self.http_api.start()
         self._task = asyncio.create_task(self.broadcast_loop())
 
     async def stop(self) -> None:
@@ -211,4 +215,5 @@ class WebSocketSnapshotServer:
         if self._server:
             self._server.close()
             await self._server.wait_closed()
-        logger.info("WebSocket server stopped.")
+        await self.http_api.stop()
+        logger.info("WebSocket & HTTP API server stopped.")

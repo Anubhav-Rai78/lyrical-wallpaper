@@ -11,6 +11,7 @@ from lyricwalld.cache import load_cache, save_cache
 from lyricwalld.metadata import extract_artist_track, clean_title
 from lyricwalld.validation import validate_candidate
 from lyricwalld.providers.lrclib import LRCLIBProvider
+from lyricwalld.providers.karalyr import KaralyrProvider
 from lyricwalld.providers.syncedlyrics_provider import SyncedLyricsProvider
 from lyricwalld.providers.ytcaptions import YTCaptionsProvider
 from lyricwalld.romanize import romanize_text
@@ -36,7 +37,7 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
     video_url = f"https://www.youtube.com/watch?v={vid_id}" if not vid_id.startswith("http") else vid_id
 
     providers = [
-        LRCLIBProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),
+        LRCLIBProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),\n        KaralyrProvider(),
         SyncedLyricsProvider(timeout=config.get("timeout_seconds", 4), delay=config.get("polite_delay_seconds", 1.0)),
         YTCaptionsProvider(),
     ]

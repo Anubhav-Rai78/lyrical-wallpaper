@@ -1,0 +1,172 @@
+openapi: 3.1.0
+info:
+  title: LyricWall Local REST & SSE API
+  version: 0.1.0
+  description: Local REST and Server-Sent Events (SSE) API for LyricWall daemon.
+servers:
+  - url: http://127.0.0.1:{port}/v1
+    variables:
+      port:
+        default: "8765"
+        description: Ephemeral or configured local HTTP port written to $XDG_RUNTIME_DIR/lyricwall/api.json (0600 permissions).
+paths:
+  /health:
+    get:
+      summary: Health check
+      security: []
+      responses:
+        "200":
+          description: Liveness check successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  version:
+                    type: string
+  /status:
+    get:
+      summary: Get player status & metadata
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Current player status (redacted when privacy_mode is true)
+  /lyrics:
+    get:
+      summary: Get active lyrics
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Active synchronized or plain lyric lines (empty when privacy_mode is true)
+  /queue:
+    get:
+      summary: Get playlist queue
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Current playlist queue and active index
+  /events:
+    get:
+      summary: Server-Sent Events stream
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Live state and line updates stream (text/event-stream)
+  /player/play:
+    post:
+      summary: Play playback
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Success
+  /player/pause:
+    post:
+      summary: Pause playback
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Success
+  /player/toggle:
+    post:
+      summary: Toggle playback
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Success
+  /player/next:
+    post:
+      summary: Next track
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Success
+  /player/prev:
+    post:
+      summary: Previous track
+      security:
+        - BearerAuth: []
+      responses:
+        "200":
+          description: Success
+  /player/seek:
+    post:
+      summary: Seek to position
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                position_ms:
+                  type: integer
+      responses:
+        "200":
+          description: Success
+  /playlist:
+    post:
+      summary: Load playlist or track
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source:
+                  type: string
+      responses:
+        "200":
+          description: Success
+  /privacy:
+    post:
+      summary: Set or toggle privacy mode
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                toggle:
+                  type: boolean
+      responses:
+        "200":
+          description: Success
+  /script:
+    post:
+      summary: Set or toggle script mode (original / romanized)
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode:
+                  type: string
+      responses:
+        "200":
+          description: Success
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
