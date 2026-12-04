@@ -16,7 +16,15 @@ WallpaperItem {
     property string wallpaperState: "LIVE"
     property bool privacyMode: false
     property bool previewMode: false
-    property string fontFamily: "Inter"
+    FontLoader {
+        id: spotifyBoldFont
+        source: "../fonts/Poppins-Bold.ttf"
+    }
+    FontLoader {
+        id: spotifySemiBoldFont
+        source: "../fonts/Poppins-SemiBold.ttf"
+    }
+    property string fontFamily: spotifyBoldFont.status === FontLoader.Ready ? spotifyBoldFont.name : "Poppins"
     property string textColor: "#141414"
     property bool debugOverlay: false
     property bool useABCDFixture: false
@@ -139,7 +147,7 @@ WallpaperItem {
 
     readonly property var sizeLadder: [42, 33, 26, 21, 17, 14, 12]
     readonly property var opacityLadder: [1.00, 0.78, 0.60, 0.45, 0.33, 0.22, 0.00]
-    readonly property int fontWeightVal: 500
+    readonly property int fontWeightVal: Font.Bold
 
     function getActiveIndex() {
         if (root.testModeVariant === "short_active") return 5;
@@ -280,6 +288,7 @@ WallpaperItem {
             id: measurer
             font.family: root.fontFamily
             font.weight: root.fontWeightVal
+            font.letterSpacing: -0.6
             font.hintingPreference: Font.PreferNoHinting
         }
 
@@ -423,6 +432,7 @@ WallpaperItem {
             font.family: root.fontFamily
             font.pixelSize: Math.round(pixelSizeVal * 2) / 2
             font.weight: root.fontWeightVal
+            font.letterSpacing: -0.025 * pixelSizeVal
             font.hintingPreference: Font.PreferNoHinting
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
