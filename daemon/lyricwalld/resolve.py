@@ -1,4 +1,4 @@
-"""Combined link-anchored resolver: YTMusic ID -> Native Captions -> Shazam Audio -> Whisper ASR."""
+"""Combined link-first & cleaned-metadata resolver: YTMusic ID -> Captions -> Clean LRC -> Shazam -> Whisper ASR."""
 from __future__ import annotations
 
 import argparse
@@ -21,6 +21,33 @@ from lyricwalld.romanize import romanize_text
 logger = logging.getLogger("lyricwalld.resolve")
 
 
+def _try_clean_metadata_lrc(
+    artist: str,
+    track: str,
+    duration: float,
+    title: str,
+    lrc_providers: list[Any],
+) -> dict[str, Any] | None:
+    """Query LRCLIB/SyncedLyrics with cleaned artist+track (blocking single-word artistless queries)."""
+    generic_uploaders = {
+        "youtube", "t-series", "zee music company", "saregama music",
+        "tips official", "sony music india", "yrf", "geet mp3", "desi melodies",
+    }
+    clean_art = "" if artist.strip().lower() in generic_uploaders else artist.strip()
+    clean_trk = track.strip()
+    if not clean_trk:
+        return None
+    # Require either a real artist name or at least 2 words in track title so single words like "Sultan" don't false-match
+    if not clean_art and len(clean_trk.split()) < 2:
+        return None
+
+    for prov in lrc_providers:
+        res = prov.fetch(clean_art, clean_trk, duration, f"{clean_art} - {clean_trk}" if clean_art else clean_trk)
+        if res and res.get("lines"):
+            return res
+    return None
+
+
 def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bool = False) -> dict[str, Any]:
     vid_id = video_entry.get("id") or ""
     if not vid_id:
@@ -41,16 +68,17 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
     )
 
     lrc_sub_providers = [
-        LRCLIBProvider(timeout=config.get("timeout_seconds", 6), delay=0.35),
-        SyncedLyricsProvider(timeout=config.get("timeout_seconds", 6), delay=0.35),
+        LRCLIBProvider(timeout=config.get("timeout_seconds", 6), delay=0.30),
+        SyncedLyricsProvider(timeout=config.get("timeout_seconds", 6), delay=0.30),
     ]
 
-    providers = [
-        YTMusicProvider(),
-        YTTranscriptAPIProvider(),
-        YTCaptionsProvider(),
-        ShazamFingerprintProvider(),
-        WhisperASRProvider(),
+    steps = [
+        ("ytmusic", YTMusicProvider()),
+        ("yt_transcript_api", YTTranscriptAPIProvider()),
+        ("ytcaptions", YTCaptionsProvider()),
+        ("clean_lrc", None),
+        ("shazam_fingerprint", ShazamFingerprintProvider()),
+        ("whisper_asr", WhisperASRProvider()),
     ]
 
     result_record: dict[str, Any] = {
@@ -67,17 +95,19 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
 
     has_network_error = False
 
-    for prov in providers:
+    for step_name, prov in steps:
         res = None
         try:
-            if isinstance(prov, YTMusicProvider):
+            if step_name == "ytmusic":
                 res = prov.fetch_by_video_id(video_url, duration, lrc_sub_providers)
-            elif isinstance(prov, ShazamFingerprintProvider):
+            elif step_name == "clean_lrc":
+                res = _try_clean_metadata_lrc(artist, track, duration, title, lrc_sub_providers)
+            elif step_name == "shazam_fingerprint":
                 res = prov.identify_and_fetch(video_url, duration, lrc_sub_providers)
             else:
                 res = prov.fetch_video(video_url, title=title)
         except Exception as exc:
-            logger.error("Provider %s error for video %s: %s", prov.name, vid_id, exc)
+            logger.error("Provider %s error for video %s: %s", step_name, vid_id, exc)
             has_network_error = True
 
         if res:
