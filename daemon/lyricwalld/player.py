@@ -39,7 +39,11 @@ class MPVPlayer:
         self._pos_anchor_ms = 0.0
         self._stopped_by_user = False
         self._track_generation = 0
+        self.queue_rev = 0
+        self._playlist_source = ""
+        self._sync_in_progress = False
         self._lock = threading.RLock()
+        threading.Thread(target=self._playlist_auto_sync_loop, daemon=True).start()
         try:
             if os.path.exists(self.socket_path):
                 os.unlink(self.socket_path)
@@ -566,10 +570,172 @@ class MPVPlayer:
         }]
         self._activate_track(0)
 
-    def load_playlist(self, source: str) -> bool:
-        from lyricwalld.playlist import fetch_playlist, parse_playlist_entries
+    def _fetch_playlist_queue_fast(self, source: str) -> list[dict[str, Any]]:
+        """Fetch ordered playlist metadata using fast ytmusicapi (~1.2s), falling back to yt-dlp."""
+        from urllib.parse import parse_qs, urlparse
+        from pathlib import Path as _Path
 
+        pl_ids = parse_qs(urlparse(source).query).get("list") or []
+        auth_file = _Path.home() / ".config/lyricwall/ytmusic_browser.json"
+        if pl_ids and auth_file.exists():
+            try:
+                from ytmusicapi import YTMusic
+                yt = YTMusic(str(auth_file))
+                pl = yt.get_playlist(pl_ids[0], limit=None)
+                tracks = [t for t in (pl.get("tracks") or []) if t.get("videoId")]
+                if tracks:
+                    out: list[dict[str, Any]] = []
+                    for idx, t in enumerate(tracks):
+                        vid = str(t["videoId"])
+                        artists = ", ".join(
+                            a["name"] for a in (t.get("artists") or []) if a.get("name")
+                        ) or "YouTube"
+                        dur_sec = int(t.get("duration_seconds") or 210)
+                        out.append({
+                            "index": idx,
+                            "id": vid,
+                            "url": f"https://www.youtube.com/watch?v={vid}",
+                            "title": str(t.get("title") or "Unknown"),
+                            "artist": artists,
+                            "duration_ms": dur_sec * 1000,
+                            "lyric_mode": "pending",
+                        })
+                    return out
+            except Exception as exc:
+                logger.debug("Fast ytmusicapi sync fallback to yt-dlp: %s", exc)
+
+        from lyricwalld.playlist import fetch_playlist, parse_playlist_entries
+        raw = fetch_playlist(source)
+        entries = parse_playlist_entries(raw)
+        return [
+            {
+                "index": idx,
+                "id": (entry.get("id") or ""),
+                "url": entry.get("url") or (f"https://www.youtube.com/watch?v={entry.get('id')}" if entry.get("id") else source),
+                "title": entry.get("title", "Unknown"),
+                "artist": entry.get("artist") or entry.get("uploader") or "YouTube",
+                "duration_ms": int((entry.get("duration") or 200) * 1000),
+                "lyric_mode": "pending",
+            }
+            for idx, entry in enumerate(entries)
+        ]
+
+    @staticmethod
+    def _queue_signature(q: list[dict[str, Any]]) -> list[tuple[str, str, int]]:
+        return [
+            (str(t.get("id") or ""), str(t.get("title") or ""), int(t.get("duration_ms") or 0))
+            for t in q
+        ]
+
+    def _write_playlist_cache_atomic(self, source: str, q: list[dict[str, Any]]) -> None:
+        try:
+            cache_dir = get_cache_dir()
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            slim_q = [
+                {
+                    "index": i,
+                    "id": t.get("id", ""),
+                    "url": t.get("url", ""),
+                    "title": t.get("title", "Unknown"),
+                    "artist": t.get("artist", "YouTube"),
+                    "duration_ms": int(t.get("duration_ms") or 200000),
+                    "lyric_mode": "pending",
+                }
+                for i, t in enumerate(q)
+            ]
+            tmp_file = cache_dir / "playlist_cache.json.tmp"
+            final_file = cache_dir / "playlist_cache.json"
+            tmp_file.write_text(
+                json.dumps({"source": source, "queue": slim_q}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            os.replace(tmp_file, final_file)
+        except Exception as exc:
+            logger.debug("Failed to write playlist cache: %s", exc)
+
+    def _hot_swap_queue(self, source: str, fresh_q: list[dict[str, Any]]) -> bool:
+        """Seamlessly adapt active queue to playlist additions/removals/reorders without interrupting playback."""
+        if not fresh_q:
+            return False
+        with self._lock:
+            if self._playlist_source and self._playlist_source != source:
+                return False
+            if self.queue and self._queue_signature(self.queue) == self._queue_signature(fresh_q):
+                return False
+
+            self._write_playlist_cache_atomic(source, fresh_q)
+            n = len(fresh_q)
+
+            if not self.queue:
+                self.queue = [dict(item, index=i, lyric_mode="pending") for i, item in enumerate(fresh_q)]
+                self.queue_rev += 1
+                return self._activate_track(0)
+
+            old_by_id = {str(t.get("id")): t for t in self.queue if t.get("id")}
+            cur_track = self.queue[self.current_index] if 0 <= self.current_index < len(self.queue) else {}
+            cur_vid = str(cur_track.get("id") or "")
+
+            new_queue: list[dict[str, Any]] = []
+            new_cur_idx = -1
+            for i, item in enumerate(fresh_q):
+                vid = str(item.get("id") or "")
+                merged = dict(item, index=i, lyric_mode="pending")
+                old_match = old_by_id.get(vid)
+                if old_match and old_match.get("original_lines"):
+                    merged["original_lines"] = old_match["original_lines"]
+                    merged["romanized_lines"] = old_match.get("romanized_lines") or old_match["original_lines"]
+                    merged["lyric_mode"] = old_match.get("lyric_mode", "synced")
+                new_queue.append(merged)
+                if vid and vid == cur_vid and new_cur_idx == -1:
+                    new_cur_idx = i
+
+            self.queue = new_queue
+            self.queue_rev += 1
+
+            if new_cur_idx >= 0:
+                # Current song is still in playlist -> keep playing uninterrupted and shift 3-slot window
+                self.current_index = new_cur_idx
+                self._track_generation += 1
+                gen = self._track_generation
+                self._evict_outside_window(new_cur_idx)
+                if n > 1:
+                    nxt_idx = (new_cur_idx + 1) % n
+                    prv_idx = (new_cur_idx - 1) % n
+                    threading.Thread(target=self._prepare_neighbor_slot, args=(nxt_idx, gen), daemon=True).start()
+                    if prv_idx != nxt_idx:
+                        threading.Thread(target=self._prepare_neighbor_slot, args=(prv_idx, gen), daemon=True).start()
+                logger.info("Auto-adapted playlist (%d tracks); kept active track at index %d.", n, new_cur_idx)
+                return True
+
+            # Active track was deleted from playlist -> smoothly transition to same position
+            fallback_idx = min(self.current_index, n - 1)
+            logger.info("Active track removed from playlist; advancing to index %d/%d.", fallback_idx, n)
+            return self._activate_track(fallback_idx)
+
+    def _sync_playlist_in_background(self, source: str) -> None:
+        if not source or self._sync_in_progress:
+            return
+        self._sync_in_progress = True
+        try:
+            fresh_q = self._fetch_playlist_queue_fast(source)
+            if fresh_q:
+                self._hot_swap_queue(source, fresh_q)
+        except Exception as exc:
+            logger.debug("Background playlist sync skipped: %s", exc)
+        finally:
+            self._sync_in_progress = False
+
+    def _playlist_auto_sync_loop(self) -> None:
+        """Periodically re-validates playlist order in background every 10 minutes (~0% CPU)."""
+        while True:
+            time.sleep(600)
+            src = self._playlist_source
+            if src:
+                self._sync_playlist_in_background(src)
+
+    def load_playlist(self, source: str) -> bool:
         self.last_error = ""
+        self._playlist_source = source
         try:
             save_config({"last_playlist_url": source})
         except Exception:
@@ -586,41 +752,29 @@ class MPVPlayer:
                 pass
 
         if cached_queue:
-            self.queue = [dict(item, lyric_mode="pending") for item in cached_queue]
-            return self._activate_track(0)
+            with self._lock:
+                self.queue = [dict(item, index=i, lyric_mode="pending") for i, item in enumerate(cached_queue)]
+                self.queue_rev += 1
+            started = self._activate_track(0)
+            # Stale-While-Revalidate: silently check YouTube Music in background for any new/reordered songs
+            threading.Thread(target=self._sync_playlist_in_background, args=(source,), daemon=True).start()
+            return started
 
-        entries = []
+        fresh_q: list[dict[str, Any]] = []
         if source and ("youtube.com" in source or "youtu.be" in source or "http" in source):
             try:
-                raw = fetch_playlist(source)
-                entries = parse_playlist_entries(raw)
+                fresh_q = self._fetch_playlist_queue_fast(source)
             except Exception as exc:
                 self.last_error = f"Playlist fetch failed ({exc}); using secondary fallback."
 
-        if not entries:
+        if not fresh_q:
             self.load_fallback_track()
             return True
 
-        self.queue = [
-            {
-                "index": idx,
-                "id": (entry.get("id") or ""),
-                "url": entry.get("url") or (f"https://www.youtube.com/watch?v={entry.get('id')}" if entry.get("id") else source),
-                "title": entry.get("title", "Unknown"),
-                "artist": entry.get("artist") or entry.get("uploader") or "YouTube",
-                "duration_ms": int((entry.get("duration") or 200) * 1000),
-                "lyric_mode": "pending",
-            }
-            for idx, entry in enumerate(entries)
-        ]
-        try:
-            cache_file.write_text(
-                json.dumps({"source": source, "queue": self.queue}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
-        # Activate track 0: loads ONLY {N-1, 0, 1} into RAM and leaves all other tracks unloaded
+        with self._lock:
+            self.queue = [dict(item, index=i, lyric_mode="pending") for i, item in enumerate(fresh_q)]
+            self.queue_rev += 1
+        self._write_playlist_cache_atomic(source, self.queue)
         return self._activate_track(0)
 
     def play_index(self, index: int) -> bool:

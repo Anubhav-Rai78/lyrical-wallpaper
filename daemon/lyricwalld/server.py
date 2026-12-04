@@ -134,6 +134,7 @@ class WebSocketSnapshotServer:
         return (
             idx,
             len(q),
+            int(getattr(self.player, "queue_rev", 0)),
             bool(getattr(self.player, "playing", False)),
             bool(getattr(self.player, "paused", False)),
             bool(getattr(self.player, "privacy_mode", False)),
