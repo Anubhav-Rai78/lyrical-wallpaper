@@ -35,7 +35,7 @@ WallpaperItem {
 
     Settings {
         id: runtimeSettings
-        location: "file://" + StandardPaths.writableLocation(StandardPaths.RuntimeLocation) + "/lyricwall/runtime.ini"
+        location: StandardPaths.writableLocation(StandardPaths.RuntimeLocation) + "/lyricwall/runtime.ini"
         property string token: ""
         property int wsPort: 8765
         property string wallpaperImage: "/home/anubhav/Pictures/Camera/white border.png"
