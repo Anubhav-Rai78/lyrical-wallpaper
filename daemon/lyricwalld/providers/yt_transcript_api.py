@@ -37,10 +37,11 @@ class YTTranscriptAPIProvider(BaseProvider):
 
             # If a video has both a native non-English track and an English translation, prefer the native track
             chosen = None
+            preferred_langs = ("en", "hi", "pa", "ur", "kn", "ta", "te", "bn", "mr", "gu")
             for pass_filter in (
-                lambda t: (not t.is_generated) and not t.language_code.lower().startswith("en"),
+                lambda t: (not t.is_generated) and any(t.language_code.lower().startswith(c) for c in preferred_langs),
+                lambda t: t.is_generated and any(t.language_code.lower().startswith(c) for c in preferred_langs),
                 lambda t: not t.is_generated,
-                lambda t: t.is_generated and not t.language_code.lower().startswith("en"),
                 lambda t: True,
             ):
                 for tr in tracks_all:

@@ -42,6 +42,8 @@ def parse_playlist_entries(data: dict[str, Any]) -> list[dict[str, Any]]:
             continue
         vid_id = entry.get("id") or entry.get("url")
         title = entry.get("title") or "Unknown"
+        if title in ("Unknown", "[Deleted video]", "[Private video]"):
+            continue
         duration = entry.get("duration") or 0
         is_live = entry.get("is_live", False) or entry.get("live_status") == "is_live"
         unavailable = entry.get("availability") in ("private", "subscriber_only", "needs_auth") or entry.get("_type") == "url_transparent" and not title
