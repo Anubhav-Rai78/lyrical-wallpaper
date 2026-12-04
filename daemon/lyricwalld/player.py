@@ -574,6 +574,20 @@ class MPVPlayer:
         except Exception:
             pass
 
+        cache_file = get_cache_dir() / "playlist_cache.json"
+        cached_queue = None
+        if cache_file.exists():
+            try:
+                cdata = json.loads(cache_file.read_text(encoding="utf-8"))
+                if cdata.get("source") == source and cdata.get("queue"):
+                    cached_queue = cdata["queue"]
+            except Exception:
+                pass
+
+        if cached_queue:
+            self.queue = [dict(item, lyric_mode="pending") for item in cached_queue]
+            return self._activate_track(0)
+
         entries = []
         if source and ("youtube.com" in source or "youtu.be" in source or "http" in source):
             try:
@@ -598,6 +612,13 @@ class MPVPlayer:
             }
             for idx, entry in enumerate(entries)
         ]
+        try:
+            cache_file.write_text(
+                json.dumps({"source": source, "queue": self.queue}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
         # Activate track 0: loads ONLY {N-1, 0, 1} into RAM and leaves all other tracks unloaded
         return self._activate_track(0)
 
