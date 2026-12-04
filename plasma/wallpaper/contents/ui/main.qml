@@ -273,10 +273,11 @@ WallpaperItem {
     Item {
         id: lyricColumnContainer
         visible: !root.privacyMode && (root.useABCDFixture || (root.lines && root.lines.length > 0))
-        x: parent.width * 0.54
+        x: parent.width * 0.535
         y: parent.height * 0.02
-        width: parent.width * 0.36
+        width: parent.width * 0.365
         height: parent.height * 0.52
+        clip: true
 
         transform: Rotation {
             origin.x: lyricColumnContainer.width / 2
@@ -299,12 +300,12 @@ WallpaperItem {
             if (measurer.width <= usableW || measurer.width <= 0) {
                 return 1.0
             }
-            return Math.max(0.58, usableW / measurer.width)
+            return Math.max(0.30, usableW / measurer.width)
         }
 
         function computeLayoutForAnchor(a) {
             var items = []
-            var usableW = root.width * 0.38
+            var usableW = lyricColumnContainer.width * 0.94
             var slotData = []
 
             for (var slot = 0; slot < 13; slot++) {
@@ -368,7 +369,7 @@ WallpaperItem {
 
         function updateLayout() {
             if (root.lyricMode === "plain") {
-                var usablePlainW = root.width * 0.38
+                var usablePlainW = lyricColumnContainer.width * 0.94
                 for (var i = 0; i < lineRepeater.count; i++) {
                     var item = lineRepeater.itemAt(i) as LyricLineText
                     if (!item) continue
