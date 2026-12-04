@@ -240,55 +240,7 @@ WallpaperItem {
         }
     }
 
-    Item {
-        id: leftStrip
-        visible: !root.privacyMode && root.lines.length > 0
-        anchors.left: parent.left
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: parent.width * 0.085
 
-        Column {
-            anchors.centerIn: parent
-            spacing: 12
-            Repeater {
-                model: 8
-                Rectangle {
-                    required property int index
-                    width: 3
-                    height: root.isPlaying ? ((Math.sin(root.playbackTime * 3 + index * 0.8) + 1.2) * 16) : 8
-                    color: "#0284c7"
-                    opacity: 0.8
-                    radius: 1.5
-                }
-            }
-        }
-    }
-
-    Item {
-        id: rightStrip
-        visible: !root.privacyMode && root.lines.length > 0
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        width: parent.width * 0.085
-
-        Column {
-            anchors.centerIn: parent
-            spacing: 8
-            Repeater {
-                model: 5
-                Text {
-                    required property int index
-                    text: "0" + (index + 1)
-                    color: index === 0 ? "#0f172a" : "#64748b"
-                    font.family: root.fontFamily
-                    font.pixelSize: index === 0 ? 13 : 10
-                    font.weight: index === 0 ? Font.Bold : Font.Normal
-                }
-            }
-        }
-    }
 
     Item {
         id: lyricColumnContainer
