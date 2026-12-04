@@ -169,9 +169,9 @@ class WebSocketSnapshotServer:
                         else:
                             self.player.play()
                     elif action == "next":
-                        await asyncio.to_thread(self.player.next_track)
+                        self.player.next_track()
                     elif action == "prev":
-                        await asyncio.to_thread(self.player.prev_track)
+                        self.player.prev_track()
                     elif action == "seek":
                         pos = data.get("position_ms")
                         if pos is not None:
@@ -193,14 +193,20 @@ class WebSocketSnapshotServer:
                     elif action in ("load_playlist", "playlist"):
                         source = data.get("source") or data.get("url")
                         if source and hasattr(self.player, "load_playlist"):
-                            await asyncio.to_thread(self.player.load_playlist, str(source))
+                            async def _bg_load(src: str = str(source)) -> None:
+                                await asyncio.to_thread(self.player.load_playlist, src)
+                                await self.broadcast_now()
+                            asyncio.create_task(_bg_load())
                     elif action == "play_index":
                         idx = data.get("index")
                         if idx is not None and hasattr(self.player, "play_index"):
-                            await asyncio.to_thread(self.player.play_index, int(idx))
+                            self.player.play_index(int(idx))
                     elif action == "resolve_all":
                         if hasattr(self.player, "resolve_all"):
-                            await asyncio.to_thread(self.player.resolve_all)
+                            async def _bg_resolve() -> None:
+                                await asyncio.to_thread(self.player.resolve_all)
+                                await self.broadcast_now()
+                            asyncio.create_task(_bg_resolve())
                     elif action in ("set_romanizer", "romanizer"):
                         backend = data.get("backend") or data.get("mode")
                         if backend and hasattr(self.player, "set_romanizer"):

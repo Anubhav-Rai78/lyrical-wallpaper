@@ -337,18 +337,34 @@ class LyricWallApp(QObject):
 
     @pyqtSlot(int)
     def playIndex(self, index: int) -> None:
-        self._send_cmd({"action": "play_index", "index": int(index)})
+        idx = int(index)
+        if 0 <= idx < len(self._queue):
+            self._active_index = idx
+            self._position_ms = 0.0
+            self._playing = True
+            self._track_title = str(self._queue[idx].get("title", ""))
+            self._track_artist = str(self._queue[idx].get("artist", ""))
+            self.stateChanged.emit()
+        self._send_cmd({"action": "play_index", "index": idx})
 
     @pyqtSlot()
     def togglePlay(self) -> None:
+        self._playing = not self._playing
+        self.stateChanged.emit()
         self._send_cmd({"action": "toggle"})
 
     @pyqtSlot()
     def nextTrack(self) -> None:
+        if self._queue and self._active_index + 1 < len(self._queue):
+            self.playIndex(self._active_index + 1)
+            return
         self._send_cmd({"action": "next"})
 
     @pyqtSlot()
     def prevTrack(self) -> None:
+        if self._queue and self._active_index > 0:
+            self.playIndex(self._active_index - 1)
+            return
         self._send_cmd({"action": "prev"})
 
     @pyqtSlot(float)

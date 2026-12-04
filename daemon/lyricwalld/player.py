@@ -1,4 +1,4 @@
-"""mpv IPC playback & silent synced-lyrics controller."""
+"""mpv IPC playback & non-blocking synced-lyrics controller."""
 from __future__ import annotations
 
 import json
@@ -6,6 +6,7 @@ import logging
 import os
 import socket
 import subprocess
+import threading
 import time
 from typing import Any
 
@@ -34,6 +35,8 @@ class MPVPlayer:
         self.current_lines: list[dict[str, Any]] = []
         self.last_error = ""
         self._last_tick_time = time.time()
+        self._track_generation = 0
+        self._lock = threading.RLock()
         try:
             if os.path.exists(self.socket_path):
                 os.unlink(self.socket_path)
@@ -105,7 +108,7 @@ class MPVPlayer:
                 if url:
                     self.load_url(url)
                     if self.position_ms > 0:
-                        time.sleep(0.2)
+                        time.sleep(0.15)
                         self.seek(self.position_ms / 1000.0)
                     if self.paused or not self.playing:
                         self.command(["set_property", "pause", True])
@@ -126,7 +129,7 @@ class MPVPlayer:
         dt = max(0.0, (now - self._last_tick_time) * 1000.0)
         self._last_tick_time = now
 
-        if self.audio_enabled and self.is_running():
+        if self.audio_enabled and os.path.exists(self.socket_path):
             paused_prop = self.get_property("pause")
             time_pos = self.get_property("time-pos")
             duration = self.get_property("duration")
@@ -162,7 +165,7 @@ class MPVPlayer:
             return None
         try:
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.settimeout(1.5)
+            sock.settimeout(0.4)
             sock.connect(self.socket_path)
             req = json.dumps({"command": command}) + "\n"
             sock.sendall(req.encode("utf-8"))
@@ -193,7 +196,7 @@ class MPVPlayer:
         if self.process:
             try:
                 self.process.terminate()
-                self.process.wait(timeout=2.0)
+                self.process.wait(timeout=1.5)
             except Exception:
                 pass
             self.process = None
@@ -208,16 +211,14 @@ class MPVPlayer:
         self.paused = not self.paused
         self.playing = not self.paused
         self._last_tick_time = time.time()
-        if self.audio_enabled and self.is_running():
-            paused_prop = self.get_property("pause")
-            if paused_prop is not None:
-                return self.command(["set_property", "pause", not bool(paused_prop)])
+        if self.audio_enabled and os.path.exists(self.socket_path):
+            self.command(["set_property", "pause", self.paused])
         return True
 
     def seek(self, seconds: float) -> bool:
         self.position_ms = max(0.0, float(seconds) * 1000.0)
         self._last_tick_time = time.time()
-        if self.audio_enabled and self.is_running():
+        if self.audio_enabled and os.path.exists(self.socket_path):
             return self.command(["seek", float(seconds), "absolute"])
         return True
 
@@ -258,6 +259,26 @@ class MPVPlayer:
             formatted.append({"t": float(t_val), "text": str(txt)})
         return formatted
 
+    def _apply_cached_if_available(self, track: dict[str, Any]) -> bool:
+        """Load already-cached lyrics from disk in <1ms without blocking on network."""
+        if track.get("original_lines"):
+            return True
+        vid_id = str(track.get("id") or "")
+        if not vid_id:
+            return False
+        try:
+            from lyricwalld.cache import load_cache
+            cached = load_cache(vid_id, ttl_hours=24, force=False)
+            if cached and cached.get("status") != "nothing" and cached.get("lines"):
+                raw_lines = cached.get("lines") or []
+                track["original_lines"] = raw_lines
+                track["romanized_lines"] = cached.get("romanized_lines") or raw_lines
+                track["lyric_mode"] = "synced" if cached.get("status") == "synced" else "plain"
+                return True
+        except Exception:
+            pass
+        return False
+
     def _resolve_track_lyrics(self, track: dict[str, Any], force: bool = False) -> None:
         if not force and track.get("original_lines"):
             return
@@ -287,29 +308,57 @@ class MPVPlayer:
                 ]
             track["original_lines"] = raw_lines
             track["romanized_lines"] = res.get("romanized_lines") or raw_lines
-            track["lyric_mode"] = "synced" if status == "synced" else ("plain" if raw_lines else "plain")
+            track["lyric_mode"] = "synced" if status == "synced" else "plain"
         except Exception as exc:
             logger.warning("Lyrics resolution failed for %s: %s", track.get("title"), exc)
             track["original_lines"] = []
             track["lyric_mode"] = "plain"
 
+    def _resolve_in_background(self, index: int, gen: int) -> None:
+        if not (0 <= index < len(self.queue)):
+            return
+        track = self.queue[index]
+        self._resolve_track_lyrics(track, force=False)
+        with self._lock:
+            if self._track_generation == gen and self.current_index == index:
+                lines = self._format_lines_for_script(track)
+                if lines:
+                    self.current_lines = lines
+                else:
+                    self.current_lines = [
+                        {"t": 0.0, "text": track.get("title", "Unknown Track")},
+                        {"t": 5.0, "text": f"No lyrics or captions available ({track.get('artist', 'YouTube')})"},
+                    ]
+
     def _activate_track(self, index: int) -> bool:
         if not self.queue:
             return False
-        self.current_index = max(0, min(len(self.queue) - 1, int(index)))
-        track = self.queue[self.current_index]
-        self._resolve_track_lyrics(track)
-        self.duration_ms = float(track.get("duration_ms") or 210000.0)
-        self.position_ms = 0.0
-        self.playing = True
-        self.paused = False
-        self._last_tick_time = time.time()
-        self.current_lines = self._format_lines_for_script(track)
-        if not self.current_lines:
-            self.current_lines = [
-                {"t": 0.0, "text": track.get("title", "Unknown Track")},
-                {"t": 5.0, "text": f"No lyrics found on LRCLIB ({track.get('artist', 'YouTube')})"},
-            ]
+        with self._lock:
+            self._track_generation += 1
+            gen = self._track_generation
+            self.current_index = max(0, min(len(self.queue) - 1, int(index)))
+            track = self.queue[self.current_index]
+
+            # Update playback clock & metadata IMMEDIATELY (0ms network wait)
+            self.duration_ms = float(track.get("duration_ms") or 210000.0)
+            self.position_ms = 0.0
+            self.playing = True
+            self.paused = False
+            self._last_tick_time = time.time()
+
+            has_cached = self._apply_cached_if_available(track)
+            if has_cached:
+                self.current_lines = self._format_lines_for_script(track)
+            else:
+                self.current_lines = [
+                    {"t": 0.0, "text": track.get("title", "Loading Track...")},
+                    {"t": 2.0, "text": "Fetching synced lyrics & captions..."},
+                ]
+                threading.Thread(
+                    target=self._resolve_in_background,
+                    args=(self.current_index, gen),
+                    daemon=True,
+                ).start()
 
         if self.audio_enabled:
             if not self.is_running():
