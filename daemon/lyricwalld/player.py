@@ -258,8 +258,13 @@ class MPVPlayer:
             formatted.append({"t": float(t_val), "text": str(txt)})
         return formatted
 
-    def _resolve_track_lyrics(self, track: dict[str, Any]) -> None:
-        if track.get("original_lines"):
+    def _resolve_track_lyrics(self, track: dict[str, Any], force: bool = False) -> None:
+        if not force and track.get("original_lines"):
+            return
+        title = str(track.get("title") or "")
+        if title in ("", "Unknown", "[Private video]", "[Deleted video]"):
+            track["original_lines"] = []
+            track["lyric_mode"] = "plain"
             return
         try:
             from lyricwalld.resolve import resolve_video
@@ -267,11 +272,11 @@ class MPVPlayer:
             entry = {
                 "id": track.get("id", ""),
                 "url": self._track_watch_url(track),
-                "title": track.get("title", ""),
+                "title": title,
                 "artist": track.get("artist", ""),
                 "duration": int(track.get("duration_ms", 210000) / 1000),
             }
-            res = resolve_video(entry, force=False, no_cache=False)
+            res = resolve_video(entry, force=force, no_cache=False)
             raw_lines = res.get("lines") or []
             status = res.get("status", "nothing")
             if not raw_lines and res.get("plain_lyrics"):
@@ -452,10 +457,19 @@ class MPVPlayer:
         return self._activate_track(int(index))
 
     def resolve_all(self) -> bool:
+        resolved_count = 0
         for idx, track in enumerate(self.queue):
-            self._resolve_track_lyrics(track)
+            self._resolve_track_lyrics(track, force=True)
+            if track.get("original_lines"):
+                resolved_count += 1
             if idx == self.current_index:
                 self.current_lines = self._format_lines_for_script(track)
+                if not self.current_lines:
+                    self.current_lines = [
+                        {"t": 0.0, "text": track.get("title", "Unknown Track")},
+                        {"t": 5.0, "text": f"No lyrics or YouTube captions available ({track.get('artist', 'YouTube')})"},
+                    ]
+        self.last_error = f"Resolved lyrics/captions for {resolved_count}/{len(self.queue)} tracks."
         return True
 
     def set_romanizer(self, backend: str) -> bool:
