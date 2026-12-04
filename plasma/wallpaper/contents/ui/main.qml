@@ -189,8 +189,8 @@ WallpaperItem {
         property: "scrollProgress"
         from: 0.0
         to: 1.0
-        duration: 380
-        easing.type: Easing.OutCubic
+        duration: 420
+        easing.type: Easing.OutQuart
         running: root.testModeVariant !== "transition" && root.previewProgress < 0.0
         onRunningChanged: {
             if (!running && root.previewProgress < 0.0) {
@@ -292,34 +292,19 @@ WallpaperItem {
             font.hintingPreference: Font.PreferNoHinting
         }
 
-        function formatLyricText(rawText, basePx, usableW) {
-            if (!rawText) return { text: "", lineCount: 1 }
+        function fitSingleLineScale(rawText, basePx, usableW) {
+            if (!rawText) return 1.0
             measurer.font.pixelSize = basePx
             measurer.text = rawText
-            if (measurer.width <= usableW) {
-                return { text: rawText, lineCount: 1 }
+            if (measurer.width <= usableW || measurer.width <= 0) {
+                return 1.0
             }
-            var words = rawText.split(" ")
-            if (words.length <= 1) return { text: rawText, lineCount: 1 }
-
-            var bestMid = 0
-            var minDiff = 999999
-            var totalLen = rawText.length
-            var runningLen = 0
-            for (var i = 0; i < words.length - 1; i++) {
-                runningLen += words[i].length + 1
-                var diff = Math.abs(runningLen - (totalLen / 2))
-                if (diff < minDiff) {
-                    minDiff = diff
-                    bestMid = i + 1
-                }
-            }
-            return { text: words.slice(0, bestMid).join(" ") + "\n" + words.slice(bestMid).join(" "), lineCount: 2 }
+            return Math.max(0.58, usableW / measurer.width)
         }
 
-        function computeSettled(a) {
+        function computeLayoutForAnchor(a) {
             var items = []
-            var usableW = root.width * 0.36
+            var usableW = root.width * 0.38
             var slotData = []
 
             for (var slot = 0; slot < 13; slot++) {
@@ -329,19 +314,20 @@ WallpaperItem {
                 var lyricIdx = a + k
                 var rawText = root.useABCDFixture
                     ? "ABCD ABCD ABCD ABCD ABCD ABCD"
-                    : (lyricIdx >= 0 && lyricIdx < root.lines.length ? (root.lines[lyricIdx].text || "") : "")
-                var formatted = formatLyricText(rawText, basePx, usableW)
+                    : (lyricIdx >= 0 && lyricIdx < root.lines.length ? String(root.lines[lyricIdx].text || "").replace(/\s*\n+\s*/g, " ") : "")
+                var fitScale = fitSingleLineScale(rawText, basePx, usableW)
+                var effectivePx = basePx * fitScale
                 slotData.push({
-                    text: formatted.text,
-                    lineCount: formatted.lineCount,
-                    px: basePx,
+                    text: rawText,
+                    effectivePx: effectivePx,
+                    basePx: basePx,
                     valid: (lyricIdx >= 0 && lyricIdx < root.lines.length) || root.useABCDFixture
                 })
             }
 
             var heights = []
             for (var s = 0; s < 13; s++) {
-                heights.push(slotData[s].lineCount * 1.20 * slotData[s].px)
+                heights.push(1.24 * slotData[s].effectivePx)
             }
 
             var yCenter = root.height * 0.275 - lyricColumnContainer.y
@@ -352,7 +338,7 @@ WallpaperItem {
             for (var kd = 0; kd < 6; kd++) {
                 var slotK = 6 + kd
                 var slotNext = 6 + kd + 1
-                var gap = 0.34 * Math.min(root.sizeLadder[Math.abs(kd)], root.sizeLadder[Math.abs(kd + 1)])
+                var gap = 0.42 * Math.min(slotData[slotK].effectivePx, slotData[slotNext].effectivePx)
                 curY += (heights[slotK] / 2) + gap + (heights[slotNext] / 2)
                 centerYs[slotNext] = curY
             }
@@ -361,7 +347,7 @@ WallpaperItem {
             for (var ku = 0; ku > -6; ku--) {
                 var slotKu = 6 + ku
                 var slotPrev = 6 + ku - 1
-                var gapU = 0.34 * Math.min(root.sizeLadder[Math.abs(ku)], root.sizeLadder[Math.abs(ku - 1)])
+                var gapU = 0.42 * Math.min(slotData[slotKu].effectivePx, slotData[slotPrev].effectivePx)
                 curY -= (heights[slotKu] / 2) + gapU + (heights[slotPrev] / 2)
                 centerYs[slotPrev] = curY
             }
@@ -371,7 +357,7 @@ WallpaperItem {
                 var absKi = Math.min(6, Math.abs(ki))
                 items.push({
                     y: centerYs[idx] - (heights[idx] / 2),
-                    pixelSize: slotData[idx].px,
+                    effectivePx: slotData[idx].effectivePx,
                     opacity: root.opacityLadder[absKi],
                     text: slotData[idx].text,
                     valid: slotData[idx].valid
@@ -382,62 +368,87 @@ WallpaperItem {
 
         function updateLayout() {
             if (root.lyricMode === "plain") {
+                var usablePlainW = root.width * 0.38
                 for (var i = 0; i < lineRepeater.count; i++) {
                     var item = lineRepeater.itemAt(i) as LyricLineText
                     if (!item) continue
-                    var txt = (i < root.lines.length) ? (root.lines[i].text || "") : ""
+                    var txt = (i < root.lines.length) ? String(root.lines[i].text || "").replace(/\s*\n+\s*/g, " ") : ""
+                    var sc = fitSingleLineScale(txt, 17, usablePlainW)
                     item.textVal = txt
                     item.validVal = (i < root.lines.length)
-                    item.pixelSizeVal = 17
+                    item.scaleVal = (17 * sc) / 42.0
                     item.opacityVal = item.validVal ? 0.85 : 0.0
                     item.y = i * 28
                 }
                 return
             }
+
             var a0 = (root.previewProgress >= 0.0) ? Math.max(0, root.activeIndex - 1) : root.oldActiveIndex
             var a1 = root.activeIndex
             var p = (root.previewProgress >= 0.0) ? root.previewProgress : root.scrollProgress
+            var delta = a1 - a0
 
-            var L0 = computeSettled(a0)
-            var L1 = computeSettled(a1)
+            var L0 = computeLayoutForAnchor(a0)
+            var L1 = computeLayoutForAnchor(a1)
 
             for (var j = 0; j < lineRepeater.count; j++) {
                 var rItem = lineRepeater.itemAt(j) as LyricLineText
                 if (!rItem) continue
-                var item0 = L0[j]
-                var item1 = L1[j]
 
-                rItem.y = item0.y + (item1.y - item0.y) * p
-                rItem.pixelSizeVal = item0.pixelSize + (item1.pixelSize - item0.pixelSize) * p
-                rItem.opacityVal = item0.opacity + (item1.opacity - item0.opacity) * p
-                rItem.textVal = item1.text
-                rItem.validVal = item1.valid
+                // Keep each lyric line bound to its moving slot during transition so it physically glides upward
+                var src = L0[j]
+                var targetSlot = j - delta
+                var dstY = src.y
+                var dstPx = src.effectivePx
+                var dstOp = 0.0
+
+                if (targetSlot >= 0 && targetSlot < 13) {
+                    dstY = L1[targetSlot].y
+                    dstPx = L1[targetSlot].effectivePx
+                    dstOp = L1[targetSlot].opacity
+                } else if (targetSlot < 0) {
+                    dstY = L1[0].y - (Math.abs(targetSlot) * 28)
+                    dstPx = L1[0].effectivePx
+                    dstOp = 0.0
+                } else {
+                    dstY = L1[12].y + ((targetSlot - 12) * 28)
+                    dstPx = L1[12].effectivePx
+                    dstOp = 0.0
+                }
+
+                rItem.textVal = src.text
+                rItem.validVal = src.valid
+                rItem.y = src.y + (dstY - src.y) * p
+                var curPx = src.effectivePx + (dstPx - src.effectivePx) * p
+                rItem.scaleVal = curPx / 42.0
+                rItem.opacityVal = src.opacity + (dstOp - src.opacity) * p
             }
         }
 
         component LyricLineText: Text {
-            property real pixelSizeVal: 12
+            property real scaleVal: 0.4
             property real opacityVal: 0.0
             property string textVal: ""
             property bool validVal: false
 
             anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
             y: 0
-            width: parent ? parent.width : 0
             text: textVal
             color: root.textColor
             renderType: Text.QtRendering
             antialiasing: true
             smooth: true
             font.family: root.fontFamily
-            font.pixelSize: Math.round(pixelSizeVal * 2) / 2
+            font.pixelSize: 42
             font.weight: root.fontWeightVal
-            font.letterSpacing: -0.025 * pixelSizeVal
+            font.letterSpacing: -1.05
             font.hintingPreference: Font.PreferNoHinting
             horizontalAlignment: Text.AlignHCenter
-            wrapMode: Text.WordWrap
-            maximumLineCount: 2
+            wrapMode: Text.NoWrap
+            maximumLineCount: 1
             elide: Text.ElideNone
+            transformOrigin: Item.Center
+            scale: scaleVal
             opacity: validVal ? opacityVal : 0.0
         }
 
