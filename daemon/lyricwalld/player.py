@@ -489,7 +489,8 @@ class MPVPlayer:
         return self.command(["loadfile", url, flag])
 
     def get_status(self) -> dict[str, Any]:
-        self.tick()
+        if time.time() - self._last_tick_time > 0.15:
+            self.tick()
         title = (
             self.queue[self.current_index].get("title", "")
             if self.queue and 0 <= self.current_index < len(self.queue)

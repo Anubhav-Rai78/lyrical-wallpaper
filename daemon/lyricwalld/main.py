@@ -26,6 +26,15 @@ async def async_main() -> int:
     server = WebSocketSnapshotServer(player=player)
     await server.start()
 
+    try:
+        from lyricwalld.config import load_config
+        saved_pl = str(load_config().get("last_playlist_url") or "").strip()
+        if saved_pl:
+            await asyncio.to_thread(player.load_playlist, saved_pl)
+            await server.broadcast_now()
+    except Exception as exc:
+        logger.warning("Startup playlist autoload skipped: %s", exc)
+
     stopping = False
 
     def _stop() -> None:
@@ -47,7 +56,7 @@ async def async_main() -> int:
                 await asyncio.to_thread(player.tick)
             except Exception as exc:
                 logger.debug("Player tick error: %s", exc)
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.25 if getattr(player, 'playing', False) else 1.0)
 
     logger.info("Stopping lyricwalld...")
     await server.stop()

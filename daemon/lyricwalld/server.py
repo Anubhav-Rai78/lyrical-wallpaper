@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import secrets
+import time
 from typing import Any
 
 import websockets
@@ -75,7 +76,17 @@ class WebSocketSnapshotServer:
         safe_queue = (
             [{"index": i, "title": "[Redacted]", "artist": "", "lyric_mode": "plain"} for i in range(len(queue))]
             if privacy
-            else queue
+            else [
+                {
+                    "index": t.get("index", i),
+                    "id": t.get("id", ""),
+                    "title": t.get("title", ""),
+                    "artist": t.get("artist", ""),
+                    "duration_ms": t.get("duration_ms", 0),
+                    "lyric_mode": t.get("lyric_mode", "pending"),
+                }
+                for i, t in enumerate(queue)
+            ]
         )
         position_ms = float(getattr(self.player, "position_ms", status.get("time_pos", 0.0) * 1000.0))
         duration_ms = float(getattr(self.player, "duration_ms", status.get("duration", 0.0) * 1000.0))
@@ -279,11 +290,9 @@ class WebSocketSnapshotServer:
     async def broadcast_loop(self) -> None:
         while True:
             try:
-                # Advance monotonic playback clock & trigger auto-next even if no UI client is polling
-                self.player.tick()
                 sig = self._compute_state_sig()
                 if sig != self._last_state_sig:
-                    if self.clients or self.http_api._sse_clients:
+                    if self.clients or self.http_api.ssevents:
                         await self.broadcast_now()
                     else:
                         self._track_gen += 1
