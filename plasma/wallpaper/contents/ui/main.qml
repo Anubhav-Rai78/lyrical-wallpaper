@@ -40,6 +40,7 @@ WallpaperItem {
     property real localTrackPosition: 0.0
     property bool isPlaying: false
     property real serverPosition: 0.0
+    property int trackGen: -1
 
     Settings {
         id: runtimeSettings
@@ -59,22 +60,26 @@ WallpaperItem {
                 if (data.privacy_mode !== undefined) {
                     root.privacyMode = Boolean(data.privacy_mode)
                 }
+                var linesChanged = false
                 if (data.lines !== undefined) {
-                    var nextLines = root.privacyMode ? [] : data.lines
-                    if (JSON.stringify(nextLines) !== JSON.stringify(root.lines)) {
-                        root.lines = nextLines
-                        lyricColumnContainer.updateLayout()
+                    var incomingGen = (data.track_gen !== undefined) ? Number(data.track_gen) : -2
+                    if (incomingGen !== root.trackGen || incomingGen === -2) {
+                        root.trackGen = incomingGen
+                        root.lines = root.privacyMode ? [] : data.lines
+                        root.oldActiveIndex = 0
+                        root.scrollProgress = 1.0
+                        linesChanged = true
                     }
                 }
                 if (data.position_ms !== undefined) {
                     root.serverPosition = data.position_ms / 1000.0
-                    if (Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
+                    if (linesChanged || Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
                         root.localTrackPosition = root.serverPosition
                         root.playbackTime = root.serverPosition
                     }
                 } else if (data.position !== undefined) {
                     root.serverPosition = data.position
-                    if (Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
+                    if (linesChanged || Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
                         root.localTrackPosition = root.serverPosition
                         root.playbackTime = root.serverPosition
                     }
@@ -92,7 +97,9 @@ WallpaperItem {
                 }
                 root.wsConnected = true
                 root.reconnectInterval = 1000
-                lyricColumnContainer.updateLayout()
+                if (linesChanged) {
+                    lyricColumnContainer.updateLayout()
+                }
             } catch (e) {}
         }
         onStatusChanged: function(status) {
@@ -138,7 +145,7 @@ WallpaperItem {
         id: localPosTimer
         interval: 100
         repeat: true
-        running: root.wsConnected && root.isPlaying && !root.daemonPaused && root.lyricMode === "synced" && root.testModeVariant === "" && root.previewProgress < 0.0
+        running: root.visible && !root.privacyMode && root.wsConnected && root.isPlaying && !root.daemonPaused && root.lyricMode === "synced" && root.testModeVariant === "" && root.previewProgress < 0.0
         onTriggered: {
             root.localTrackPosition += 0.1
             root.playbackTime = root.localTrackPosition
@@ -156,13 +163,26 @@ WallpaperItem {
         if (root.testModeVariant === "end_settled") return Math.max(0, root.lines.length - 1);
         if (root.testModeVariant === "transition") return 5;
         if (!root.lines || root.lines.length === 0) return 0;
-        var idx = 0
-        for (var i = 0; i < root.lines.length; i++) {
-            var lineSec = (root.lines[i].t !== undefined) ? root.lines[i].t : ((root.lines[i].time_ms || 0) / 1000.0)
-            if (root.playbackTime >= lineSec) {
-                idx = i
+        var n = root.lines.length
+        var t = root.playbackTime
+        var cur = root.oldActiveIndex
+        if (cur >= 0 && cur < n) {
+            var tCur = (root.lines[cur].t !== undefined) ? root.lines[cur].t : ((root.lines[cur].time_ms || 0) / 1000.0)
+            if (t >= tCur) {
+                if (cur + 1 >= n) return cur
+                var tNext = (root.lines[cur + 1].t !== undefined) ? root.lines[cur + 1].t : ((root.lines[cur + 1].time_ms || 0) / 1000.0)
+                if (t < tNext) return cur
+            }
+        }
+        var lo = 0, hi = n - 1, idx = 0
+        while (lo <= hi) {
+            var mid = (lo + hi) >> 1
+            var lineSec = (root.lines[mid].t !== undefined) ? root.lines[mid].t : ((root.lines[mid].time_ms || 0) / 1000.0)
+            if (t >= lineSec) {
+                idx = mid
+                lo = mid + 1
             } else {
-                break
+                hi = mid - 1
             }
         }
         return idx
@@ -293,14 +313,25 @@ WallpaperItem {
             font.hintingPreference: Font.PreferNoHinting
         }
 
+        property var _scaleCache: ({})
+        property int _scaleCacheCount: 0
+
         function fitSingleLineScale(rawText, basePx, usableW) {
             if (!rawText) return 1.0
+            var key = basePx + "|" + Math.round(usableW) + "|" + rawText
+            if (_scaleCache[key] !== undefined) {
+                return _scaleCache[key]
+            }
             measurer.font.pixelSize = basePx
             measurer.text = rawText
-            if (measurer.width <= usableW || measurer.width <= 0) {
-                return 1.0
+            var sc = (measurer.width <= usableW || measurer.width <= 0) ? 1.0 : Math.max(0.30, usableW / measurer.width)
+            if (_scaleCacheCount > 96) {
+                _scaleCache = ({})
+                _scaleCacheCount = 0
             }
-            return Math.max(0.30, usableW / measurer.width)
+            _scaleCache[key] = sc
+            _scaleCacheCount += 1
+            return sc
         }
 
         function computeLayoutForAnchor(a) {

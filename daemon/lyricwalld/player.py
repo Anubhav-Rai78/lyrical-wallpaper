@@ -27,7 +27,7 @@ class MPVPlayer:
         self.romanizer_backend = "auto"
         self.audio_enabled = False
         self.auto_next = True
-        self.loop_queue = False
+        self.loop_queue = True
         self.position_ms = 0.0
         self.duration_ms = 210000.0
         self.playing = False
@@ -35,6 +35,9 @@ class MPVPlayer:
         self.current_lines: list[dict[str, Any]] = []
         self.last_error = ""
         self._last_tick_time = time.time()
+        self._mono_anchor = time.monotonic()
+        self._pos_anchor_ms = 0.0
+        self._stopped_by_user = False
         self._track_generation = 0
         self._lock = threading.RLock()
         try:
@@ -124,34 +127,46 @@ class MPVPlayer:
         self.loop_queue = bool(enabled)
         return True
 
+    def _sync_mono_anchor(self, pos_ms: float | None = None) -> None:
+        if pos_ms is not None:
+            self._pos_anchor_ms = max(0.0, float(pos_ms))
+            self.position_ms = self._pos_anchor_ms
+        else:
+            self._pos_anchor_ms = max(0.0, float(self.position_ms))
+        self._mono_anchor = time.monotonic()
+
     def tick(self) -> None:
-        now = time.time()
-        dt = max(0.0, (now - self._last_tick_time) * 1000.0)
-        self._last_tick_time = now
+        now_mono = time.monotonic()
+        self._last_tick_time = time.time()
 
         if self.audio_enabled and os.path.exists(self.socket_path):
+            was_playing = self.playing
             paused_prop = self.get_property("pause")
             time_pos = self.get_property("time-pos")
             duration = self.get_property("duration")
             idle = self.get_property("idle-active")
             if time_pos is not None:
                 self.position_ms = float(time_pos) * 1000.0
+                self._sync_mono_anchor(self.position_ms)
             if duration is not None and float(duration) > 0:
                 self.duration_ms = float(duration) * 1000.0
             if paused_prop is not None:
                 self.paused = bool(paused_prop)
-                self.playing = not self.paused and not bool(idle)
-            if self.playing and self.duration_ms > 0 and self.position_ms >= self.duration_ms - 400:
-                if self.auto_next:
-                    self.next_track()
+            is_idle = bool(idle)
+            self.playing = not self.paused and not is_idle
+            # Trigger next track both near EOF and immediately when mpv transitions to idle at song end
+            near_end = self.duration_ms > 0 and self.position_ms >= self.duration_ms - 350
+            ended_idle = is_idle and was_playing and not self.paused and not getattr(self, "_stopped_by_user", False)
+            if (near_end or ended_idle) and self.auto_next:
+                self.next_track()
         else:
             if self.playing and not self.paused:
-                self.position_ms += dt
+                self.position_ms = self._pos_anchor_ms + max(0.0, (now_mono - self._mono_anchor) * 1000.0)
                 if self.duration_ms > 0 and self.position_ms >= self.duration_ms:
                     if self.auto_next:
                         self.next_track()
                     else:
-                        self.position_ms = self.duration_ms
+                        self._sync_mono_anchor(self.duration_ms)
                         self.playing = False
 
     def is_running(self) -> bool:
@@ -188,6 +203,8 @@ class MPVPlayer:
         return None
 
     def stop(self) -> bool:
+        self._stopped_by_user = True
+        self._sync_mono_anchor(0.0)
         success = self.command(["stop"])
         try:
             subprocess.run(["pkill", "-f", f"mpv.*{self.socket_path}"], check=False, stderr=subprocess.DEVNULL)
@@ -208,6 +225,9 @@ class MPVPlayer:
         return success
 
     def pause(self) -> bool:
+        if self.playing and not self.paused:
+            self.position_ms = self._pos_anchor_ms + max(0.0, (time.monotonic() - self._mono_anchor) * 1000.0)
+        self._sync_mono_anchor(self.position_ms)
         self.paused = not self.paused
         self.playing = not self.paused
         self._last_tick_time = time.time()
@@ -216,6 +236,7 @@ class MPVPlayer:
         return True
 
     def seek(self, seconds: float) -> bool:
+        self._sync_mono_anchor(max(0.0, float(seconds)) * 1000.0)
         self.position_ms = max(0.0, float(seconds) * 1000.0)
         self._last_tick_time = time.time()
         if self.audio_enabled and os.path.exists(self.socket_path):
@@ -223,6 +244,8 @@ class MPVPlayer:
         return True
 
     def play(self) -> bool:
+        self._stopped_by_user = False
+        self._sync_mono_anchor(self.position_ms)
         self.playing = True
         self.paused = False
         self._last_tick_time = time.time()
@@ -330,23 +353,67 @@ class MPVPlayer:
                         {"t": 5.0, "text": f"No lyrics or captions available ({track.get('artist', 'YouTube')})"},
                     ]
 
+    def _window_indices(self, center: int) -> set[int]:
+        n = len(self.queue)
+        if n <= 0:
+            return set()
+        if n == 1:
+            return {0}
+        if n == 2:
+            return {0, 1}
+        return {(center - 1) % n, center % n, (center + 1) % n}
+
+    def _evict_outside_window(self, center: int) -> None:
+        keep = self._window_indices(center)
+        for j, tr in enumerate(self.queue):
+            if j not in keep and ("original_lines" in tr or "romanized_lines" in tr):
+                tr.pop("original_lines", None)
+                tr.pop("romanized_lines", None)
+                tr["lyric_mode"] = "pending"
+
+    def _prepare_neighbor_slot(self, idx: int, gen: int) -> None:
+        n = len(self.queue)
+        if n <= 1:
+            return
+        idx %= n
+        with self._lock:
+            if self._track_generation != gen or idx not in self._window_indices(self.current_index):
+                return
+            tr = self.queue[idx]
+            if tr.get("original_lines"):
+                return
+            if self._apply_cached_if_available(tr):
+                return
+        # Not in disk cache yet: resolve only this single neighbor track in background
+        self._resolve_track_lyrics(tr, force=False)
+        with self._lock:
+            if idx not in self._window_indices(self.current_index):
+                tr.pop("original_lines", None)
+                tr.pop("romanized_lines", None)
+                tr["lyric_mode"] = "pending"
+
     def _activate_track(self, index: int) -> bool:
         if not self.queue:
             return False
+        n = len(self.queue)
         with self._lock:
             self._track_generation += 1
             gen = self._track_generation
-            self.current_index = max(0, min(len(self.queue) - 1, int(index)))
+            self._stopped_by_user = False
+            self.current_index = int(index) % n
             track = self.queue[self.current_index]
+
+            # Evict lyric arrays for every song outside {(i-1)%N, i, (i+1)%N} -> O(1) RAM
+            self._evict_outside_window(self.current_index)
 
             # Update playback clock & metadata IMMEDIATELY (0ms network wait)
             self.duration_ms = float(track.get("duration_ms") or 210000.0)
-            self.position_ms = 0.0
+            self._sync_mono_anchor(0.0)
             self.playing = True
             self.paused = False
             self._last_tick_time = time.time()
 
-            has_cached = self._apply_cached_if_available(track)
+            has_cached = bool(track.get("original_lines")) or self._apply_cached_if_available(track)
             if has_cached:
                 self.current_lines = self._format_lines_for_script(track)
             else:
@@ -359,6 +426,14 @@ class MPVPlayer:
                     args=(self.current_index, gen),
                     daemon=True,
                 ).start()
+
+            # Preload ONLY next ((i+1)%N) and prev ((i-1)%N) slots in background
+            if n > 1:
+                nxt_idx = (self.current_index + 1) % n
+                prv_idx = (self.current_index - 1) % n
+                threading.Thread(target=self._prepare_neighbor_slot, args=(nxt_idx, gen), daemon=True).start()
+                if prv_idx != nxt_idx:
+                    threading.Thread(target=self._prepare_neighbor_slot, args=(prv_idx, gen), daemon=True).start()
 
         if self.audio_enabled:
             if not self.is_running():
@@ -383,6 +458,8 @@ class MPVPlayer:
     def prev_track(self) -> bool:
         if not self.queue:
             return False
+        if self.current_index == 0 and self.loop_queue:
+            return self._activate_track(len(self.queue) - 1)
         prv = max(0, self.current_index - 1)
         return self._activate_track(prv)
 
@@ -488,29 +565,19 @@ class MPVPlayer:
             self.load_fallback_track()
             return True
 
-        self.queue = []
-        for idx, entry in enumerate(entries):
-            vid = entry.get("id") or ""
-            item = {
+        self.queue = [
+            {
                 "index": idx,
-                "id": vid,
-                "url": entry.get("url") or (f"https://www.youtube.com/watch?v={vid}" if vid else source),
+                "id": (entry.get("id") or ""),
+                "url": entry.get("url") or (f"https://www.youtube.com/watch?v={entry.get('id')}" if entry.get("id") else source),
                 "title": entry.get("title", "Unknown"),
                 "artist": entry.get("artist") or entry.get("uploader") or "YouTube",
                 "duration_ms": int((entry.get("duration") or 200) * 1000),
                 "lyric_mode": "pending",
             }
-            if self._apply_cached_if_available(item):
-                pass
-            self.queue.append(item)
-
-        def _prefetch_queue() -> None:
-            for i, tr in enumerate(list(self.queue)):
-                if i == self.current_index or tr.get("original_lines"):
-                    continue
-                self._resolve_track_lyrics(tr, force=False)
-
-        threading.Thread(target=_prefetch_queue, daemon=True).start()
+            for idx, entry in enumerate(entries)
+        ]
+        # Activate track 0: loads ONLY {N-1, 0, 1} into RAM and leaves all other tracks unloaded
         return self._activate_track(0)
 
     def play_index(self, index: int) -> bool:

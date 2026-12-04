@@ -58,6 +58,9 @@ class WebSocketSnapshotServer:
         self._server = None
         self._task = None
         self.http_api = LocalHttpApiServer(player, self.token)
+        self._track_gen = 1
+        self._last_state_sig: tuple[Any, ...] | None = None
+        self._last_heartbeat_mono = 0.0
 
     def build_snapshot(self) -> dict[str, Any]:
         status = self.player.get_status()
@@ -82,6 +85,7 @@ class WebSocketSnapshotServer:
 
         return {
             "type": "state_snapshot",
+            "track_gen": self._track_gen,
             "status": {
                 "state": "playing" if playing else "stopped",
                 "time_pos": position_ms / 1000.0,
@@ -110,12 +114,53 @@ class WebSocketSnapshotServer:
             "error": getattr(self.player, "last_error", ""),
         }
 
+    def _compute_state_sig(self) -> tuple[Any, ...]:
+        q = getattr(self.player, "queue", [])
+        idx = int(getattr(self.player, "current_index", 0))
+        lines = getattr(self.player, "current_lines", [])
+        first_txt = lines[0].get("text", "") if lines else ""
+        last_txt = lines[-1].get("text", "") if lines else ""
+        return (
+            idx,
+            len(q),
+            bool(getattr(self.player, "playing", False)),
+            bool(getattr(self.player, "paused", False)),
+            bool(getattr(self.player, "privacy_mode", False)),
+            str(getattr(self.player, "script_mode", "romanized")),
+            bool(getattr(self.player, "audio_enabled", False)),
+            bool(getattr(self.player, "auto_next", True)),
+            len(lines),
+            first_txt,
+            last_txt,
+            str(getattr(self.player, "last_error", "")),
+        )
+
     async def broadcast_now(self) -> None:
+        self._track_gen += 1
+        self._last_state_sig = self._compute_state_sig()
+        self._last_heartbeat_mono = time.monotonic()
         snapshot = self.build_snapshot()
         payload = json.dumps(snapshot, ensure_ascii=False)
         if self.clients:
             await asyncio.gather(*(c.send(payload) for c in list(self.clients)), return_exceptions=True)
         await self.http_api.broadcast_sse(snapshot)
+
+    async def broadcast_time_sync(self) -> None:
+        now_m = time.monotonic()
+        if now_m - self._last_heartbeat_mono < 1.2:
+            return
+        self._last_heartbeat_mono = now_m
+        if not self.clients:
+            return
+        msg = json.dumps({
+            "type": "time_sync",
+            "track_gen": self._track_gen,
+            "position_ms": float(getattr(self.player, "position_ms", 0.0)),
+            "duration_ms": float(getattr(self.player, "duration_ms", 0.0)),
+            "playing": bool(getattr(self.player, "playing", False)),
+            "paused": bool(getattr(self.player, "paused", False)),
+        })
+        await asyncio.gather(*(c.send(msg) for c in list(self.clients)), return_exceptions=True)
 
     async def register(self, websocket: Any) -> bool:
         try:
@@ -232,11 +277,21 @@ class WebSocketSnapshotServer:
     async def broadcast_loop(self) -> None:
         while True:
             try:
-                if self.clients:
-                    await self.broadcast_now()
+                # Advance monotonic playback clock & trigger auto-next even if no UI client is polling
+                self.player.tick()
+                sig = self._compute_state_sig()
+                if sig != self._last_state_sig:
+                    if self.clients or self.http_api._sse_clients:
+                        await self.broadcast_now()
+                    else:
+                        self._track_gen += 1
+                        self._last_state_sig = sig
+                elif self.clients and getattr(self.player, "playing", False):
+                    await self.broadcast_time_sync()
             except Exception as exc:
                 logger.error("Error in broadcast loop: %s", exc)
-            await asyncio.sleep(0.35)
+            sleep_sec = 0.25 if getattr(self.player, "playing", False) else 1.5
+            await asyncio.sleep(sleep_sec)
 
     def _write_secure_file(self, path, content: str) -> None:
         old_umask = os.umask(0o077)
