@@ -1,4 +1,4 @@
-"""Lightweight CPU Whisper ASR fallback with 60s auto-unload to keep idle RAM ~45MB."""
+"""Lightweight CPU Whisper ASR fallback using wave+numpy (bypasses PyAV errors) and 60s RAM auto-unload."""
 from __future__ import annotations
 
 import gc
@@ -6,8 +6,10 @@ import logging
 import subprocess
 import tempfile
 import threading
+import wave
 from pathlib import Path
 from typing import Any
+import numpy as np
 from lyricwalld.providers.base import BaseProvider
 
 logger = logging.getLogger("lyricwalld.providers.whisper_asr")
@@ -50,6 +52,13 @@ def _get_model():
         return _WHISPER_MODEL
 
 
+def _load_wav_float32(wav_path: Path) -> np.ndarray:
+    with wave.open(str(wav_path), "rb") as wf:
+        frames = wf.readframes(wf.getnframes())
+        audio_i16 = np.frombuffer(frames, dtype=np.int16)
+        return audio_i16.astype(np.float32) / 32768.0
+
+
 class WhisperASRProvider(BaseProvider):
     name = "whisper_asr"
 
@@ -86,16 +95,21 @@ class WhisperASRProvider(BaseProvider):
 
                 wav_path = tmp_path / "clean_16k.wav"
                 subprocess.run(
-                    ["ffmpeg", "-y", "-i", str(files[0]), "-ac", "1", "-ar", "16000", str(wav_path)],
+                    ["ffmpeg", "-y", "-i", str(files[0]), "-ac", "1", "-ar", "16000", "-sample_fmt", "s16", str(wav_path)],
                     capture_output=True,
                     timeout=25,
                     check=False,
                 )
-                target_audio = wav_path if wav_path.exists() and wav_path.stat().st_size > 0 else files[0]
+                if not wav_path.exists() or wav_path.stat().st_size == 0:
+                    return None
+
+                audio_np = _load_wav_float32(wav_path)
+                if audio_np.size == 0:
+                    return None
 
                 model = _get_model()
                 segments, _info = model.transcribe(
-                    str(target_audio),
+                    audio_np,
                     beam_size=2,
                     vad_filter=False,
                     condition_on_previous_text=False,

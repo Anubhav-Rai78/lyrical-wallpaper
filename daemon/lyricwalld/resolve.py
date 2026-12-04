@@ -28,23 +28,31 @@ def _try_clean_metadata_lrc(
     title: str,
     lrc_providers: list[Any],
 ) -> dict[str, Any] | None:
-    """Query LRCLIB/SyncedLyrics with cleaned artist+track (blocking single-word artistless queries)."""
+    """Query LRCLIB/SyncedLyrics with cleaned artist+track and Ft. artist extraction."""
+    import re
     generic_uploaders = {
         "youtube", "t-series", "zee music company", "saregama music",
         "tips official", "sony music india", "yrf", "geet mp3", "desi melodies",
     }
     clean_art = "" if artist.strip().lower() in generic_uploaders else artist.strip()
     clean_trk = track.strip()
-    if not clean_trk:
-        return None
-    # Require either a real artist name or at least 2 words in track title so single words like "Sultan" don't false-match
-    if not clean_art and len(clean_trk.split()) < 2:
-        return None
 
-    for prov in lrc_providers:
-        res = prov.fetch(clean_art, clean_trk, duration, f"{clean_art} - {clean_trk}" if clean_art else clean_trk)
-        if res and res.get("lines"):
-            return res
+    # Extract featured artist from titles like "Sahiba | Ve Mirziya | Ft. Simran Kaur dhadli | ..."
+    ft_match = re.search(r"(?:ft\.?|feat\.?)\s+([^|\-\(\)]+)", title, flags=re.IGNORECASE)
+    ft_artist = ft_match.group(1).strip() if ft_match else ""
+    first_pipe = re.split(r"[|\-\(\)]", title)[0].strip() if title else ""
+
+    pairs: list[tuple[str, str]] = []
+    if clean_trk and (clean_art or len(clean_trk.split()) >= 2):
+        pairs.append((clean_art, clean_trk))
+    if ft_artist and first_pipe:
+        pairs.append((ft_artist, first_pipe))
+
+    for art_q, trk_q in pairs:
+        for prov in lrc_providers:
+            res = prov.fetch(art_q, trk_q, duration, f"{art_q} - {trk_q}" if art_q else trk_q)
+            if res and res.get("lines"):
+                return res
     return None
 
 
