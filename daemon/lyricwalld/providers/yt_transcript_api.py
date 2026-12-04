@@ -1,4 +1,4 @@
-"""Fast direct YouTube TimedText caption provider prioritizing native Indic languages."""
+"""Direct YouTube TimedText caption provider anchored strictly to the video ID."""
 from __future__ import annotations
 
 import logging
@@ -31,14 +31,16 @@ class YTTranscriptAPIProvider(BaseProvider):
             from youtube_transcript_api import YouTubeTranscriptApi
 
             ytt = YouTubeTranscriptApi()
-            tlist = ytt.list(vid_id)
-            indic_langs = ("hi", "pa", "hi-in", "pa-in", "ur", "kn", "ta", "te", "bn", "mr", "gu")
-            tracks_all = list(tlist)
+            tracks_all = list(ytt.list(vid_id))
+            if not tracks_all:
+                return None
+
+            # If a video has both a native non-English track and an English translation, prefer the native track
             chosen = None
             for pass_filter in (
-                lambda t: (not t.is_generated) and t.language_code.lower() in indic_langs,
-                lambda t: t.is_generated and t.language_code.lower() in indic_langs,
+                lambda t: (not t.is_generated) and not t.language_code.lower().startswith("en"),
                 lambda t: not t.is_generated,
+                lambda t: t.is_generated and not t.language_code.lower().startswith("en"),
                 lambda t: True,
             ):
                 for tr in tracks_all:

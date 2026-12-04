@@ -1,4 +1,4 @@
-"""Cache-first lyric resolver with multi-provider fallbacks and local Whisper ASR."""
+"""Link-anchored lyric & caption resolver (Video Captions -> Audio Fingerprint -> Local Whisper ASR)."""
 from __future__ import annotations
 
 import argparse
@@ -10,10 +10,10 @@ from lyricwalld.cache import load_cache, save_cache
 from lyricwalld.metadata import extract_artist_track
 from lyricwalld.validation import validate_candidate
 from lyricwalld.providers.lrclib import LRCLIBProvider
-from lyricwalld.providers.karalyr import KaralyrProvider
 from lyricwalld.providers.syncedlyrics_provider import SyncedLyricsProvider
 from lyricwalld.providers.yt_transcript_api import YTTranscriptAPIProvider
 from lyricwalld.providers.ytcaptions import YTCaptionsProvider
+from lyricwalld.providers.shazam_fingerprint import ShazamFingerprintProvider
 from lyricwalld.providers.whisper_asr import WhisperASRProvider
 from lyricwalld.romanize import romanize_text
 
@@ -35,14 +35,20 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
     artist, track = extract_artist_track(video_entry)
     duration = video_entry.get("duration") or 0
     title = video_entry.get("title") or ""
-    video_url = video_entry.get("url") or (f"https://www.youtube.com/watch?v={vid_id}" if not str(vid_id).startswith("http") else vid_id)
+    video_url = video_entry.get("url") or (
+        f"https://www.youtube.com/watch?v={vid_id}" if not str(vid_id).startswith("http") else vid_id
+    )
 
-    providers = [
+    lrc_sub_providers = [
         LRCLIBProvider(timeout=config.get("timeout_seconds", 6), delay=0.35),
         SyncedLyricsProvider(timeout=config.get("timeout_seconds", 6), delay=0.35),
-        KaralyrProvider(timeout=config.get("timeout_seconds", 5)),
+    ]
+
+    # Strict video-anchored pipeline: never guesses from unverified YouTube titles first
+    providers = [
         YTTranscriptAPIProvider(),
         YTCaptionsProvider(),
+        ShazamFingerprintProvider(),
         WhisperASRProvider(),
     ]
 
@@ -63,10 +69,10 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
     for prov in providers:
         res = None
         try:
-            if isinstance(prov, (YTTranscriptAPIProvider, YTCaptionsProvider, WhisperASRProvider)):
-                res = prov.fetch_video(video_url, title=title)
+            if isinstance(prov, ShazamFingerprintProvider):
+                res = prov.identify_and_fetch(video_url, duration, lrc_sub_providers)
             else:
-                res = prov.fetch(artist, track, duration, title)
+                res = prov.fetch_video(video_url, title=title)
         except Exception as exc:
             logger.error("Provider %s error for video %s: %s", prov.name, vid_id, exc)
             has_network_error = True
@@ -84,6 +90,15 @@ def resolve_video(video_entry: dict[str, Any], force: bool = False, no_cache: bo
                     rom = romanize_text(txt)
                     original_lines.append({"t": ln.get("t", 0.0), "text": txt})
                     romanized_lines.append({"t": ln.get("t", 0.0), "text": rom if rom else txt})
+
+                if not synced and len(romanized_lines) > 1:
+                    total_sec = max(float(duration or 180.0) - 10.0, len(romanized_lines) * 2.5)
+                    step = total_sec / len(romanized_lines)
+                    for idx_ln in range(len(romanized_lines)):
+                        t_est = round(4.0 + idx_ln * step, 2)
+                        original_lines[idx_ln]["t"] = t_est
+                        romanized_lines[idx_ln]["t"] = t_est
+                    synced = True
 
                 status = "synced" if synced else "plain"
                 result_record.update({
