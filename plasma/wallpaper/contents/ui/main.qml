@@ -257,20 +257,23 @@ WallpaperItem {
         color: "#0e121c"
 
         readonly property bool isPrivacy: root.privacyMode || root.wallpaperState === "PRIVACY"
-        readonly property string imgSource: (isPrivacy || runtimeSettings.wallpaperImage === "") ? "" : ("file://" + runtimeSettings.wallpaperImage)
-        readonly property bool hasBakedBorders: runtimeSettings.wallpaperImage.toLowerCase().indexOf("white border") !== -1
-        readonly property real bottomSafeMargin: 64
+        readonly property bool isDefaultBorderImg: runtimeSettings.wallpaperImage.toLowerCase().indexOf("white border") !== -1
+        readonly property string imgSource: {
+            if (isPrivacy || runtimeSettings.wallpaperImage === "") return ""
+            if (isDefaultBorderImg) return StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/center_clean.png"
+            return "file://" + runtimeSettings.wallpaperImage
+        }
+        readonly property real bottomSafeMargin: 62
+        // Original sleek narrow side-panel ratio (~7.6% left & right, ~84.8% center photo)
+        readonly property real sideStripWidth: Math.round(width * 0.076)
+        readonly property real centerWidth: width - (sideStripWidth * 2)
 
-        // 1. Blurred ambient backdrop sampled directly from your center photo
+        // 1. Blurred ambient backdrop sampled from the clean borderless bedroom photo
         Image {
             id: ambientSource
             anchors.fill: parent
             source: bgContainer.imgSource
             fillMode: Image.PreserveAspectCrop
-            // Exact 8.8% left/right white margin trim so 100% of the actual bedroom photo remains uncropped
-            sourceClipRect: (bgContainer.hasBakedBorders && implicitWidth > 0)
-                ? Qt.rect(implicitWidth * 0.088, 0, implicitWidth * 0.824, implicitHeight)
-                : Qt.rect(0, 0, 0, 0)
             visible: false
         }
 
@@ -282,7 +285,7 @@ WallpaperItem {
             blur: 1.0
             blurMax: 64
             autoPaddingEnabled: false
-            saturation: -0.22
+            saturation: -0.20
             brightness: -0.14
         }
 
@@ -293,34 +296,29 @@ WallpaperItem {
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0.00; color: "#55182238" }
-                GradientStop { position: 0.12; color: "#22182238" }
-                GradientStop { position: 0.88; color: "#189C857A" }
+                GradientStop { position: 0.08; color: "#22182238" }
+                GradientStop { position: 0.92; color: "#189C857A" }
                 GradientStop { position: 1.00; color: "#389C857A" }
             }
         }
 
-        // 2. Sharp, 100% uncropped central bedroom photo
+        // 2. Sharp, 100% border-free central bedroom photo at original sleek ratio
         Image {
             id: wallpaperImage
-            anchors.centerIn: parent
+            x: bgContainer.sideStripWidth
+            y: 0
+            width: bgContainer.centerWidth
             height: parent.height
-            width: parent.width
             source: bgContainer.imgSource
-            fillMode: Image.PreserveAspectFit
-            sourceClipRect: (bgContainer.hasBakedBorders && implicitWidth > 0)
-                ? Qt.rect(implicitWidth * 0.088, 0, implicitWidth * 0.824, implicitHeight)
-                : Qt.rect(0, 0, 0, 0)
+            fillMode: Image.PreserveAspectCrop
             smooth: true
             visible: !bgContainer.isPrivacy
         }
 
         // Crisp 1px translucent hairline borders separating center photo from frosted side panels
-        readonly property real centerLeftX: (width - wallpaperImage.paintedWidth) / 2
-        readonly property real centerRightX: centerLeftX + wallpaperImage.paintedWidth
-
         Rectangle {
-            visible: !bgContainer.isPrivacy && wallpaperImage.paintedWidth > 0 && bgContainer.centerLeftX > 2
-            x: bgContainer.centerLeftX
+            visible: !bgContainer.isPrivacy
+            x: bgContainer.sideStripWidth
             y: 0
             width: 1
             height: parent.height
@@ -328,8 +326,8 @@ WallpaperItem {
         }
 
         Rectangle {
-            visible: !bgContainer.isPrivacy && wallpaperImage.paintedWidth > 0 && bgContainer.centerLeftX > 2
-            x: bgContainer.centerRightX - 1
+            visible: !bgContainer.isPrivacy
+            x: bgContainer.sideStripWidth + bgContainer.centerWidth - 1
             y: 0
             width: 1
             height: parent.height
@@ -339,11 +337,11 @@ WallpaperItem {
         // 3. LEFT FROSTED STRIP: Big Kinetic Editorial Song/Artist Typography + Acoustic Vinyl
         Item {
             id: leftMusicStrip
-            visible: !bgContainer.isPrivacy && bgContainer.centerLeftX > 40
+            visible: !bgContainer.isPrivacy
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: Math.max(0, bgContainer.centerLeftX)
+            width: bgContainer.sideStripWidth
             clip: true
 
             property real entranceProgress: 1.0
@@ -373,13 +371,13 @@ WallpaperItem {
 
             // Soft breathing nocturnal amber/indigo aura behind the big typography
             Rectangle {
-                width: parent.width * 1.4
-                height: parent.height * 0.52
+                width: parent.width * 1.5
+                height: parent.height * 0.54
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.top: parent.top
                 anchors.topMargin: parent.height * 0.06
                 radius: width / 2
-                opacity: (root.isPlaying && !root.daemonPaused) ? (0.14 + 0.10 * leftMusicStrip.ambientPulse) : 0.08
+                opacity: (root.isPlaying && !root.daemonPaused) ? (0.15 + 0.10 * leftMusicStrip.ambientPulse) : 0.08
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: "#D9B08C" }
                     GradientStop { position: 0.55; color: "#4D182238" }
@@ -391,9 +389,9 @@ WallpaperItem {
             Item {
                 id: editorialTypographyStage
                 anchors.top: parent.top
-                anchors.topMargin: 28
+                anchors.topMargin: 24
                 anchors.bottom: progressBlock.top
-                anchors.bottomMargin: 20
+                anchors.bottomMargin: 16
                 anchors.left: parent.left
                 anchors.right: parent.right
 
@@ -402,7 +400,7 @@ WallpaperItem {
                     width: 2
                     height: parent.height * (0.25 + 0.55 * leftMusicStrip.entranceProgress)
                     anchors.left: parent.left
-                    anchors.leftMargin: 16
+                    anchors.leftMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
                     radius: 1
                     color: "#66D9B08C"
@@ -412,9 +410,9 @@ WallpaperItem {
                 Item {
                     id: verticalTitleWrapper
                     width: editorialTypographyStage.height
-                    height: editorialTypographyStage.width * 0.56
+                    height: editorialTypographyStage.width * 0.52
                     anchors.centerIn: parent
-                    anchors.horizontalCenterOffset: -8
+                    anchors.horizontalCenterOffset: -6
                     rotation: -90
 
                     opacity: leftMusicStrip.entranceProgress
@@ -427,11 +425,11 @@ WallpaperItem {
                         text: root.cleanDisplayTitle(root.trackTitle).toUpperCase()
                         color: "#F3EFF5"
                         font.family: root.fontFamily
-                        font.pixelSize: 32
+                        font.pixelSize: 28
                         fontSizeMode: Text.Fit
-                        minimumPixelSize: 16
+                        minimumPixelSize: 15
                         font.weight: Font.Bold
-                        font.letterSpacing: 1.6
+                        font.letterSpacing: 1.4
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
@@ -443,9 +441,9 @@ WallpaperItem {
                 Item {
                     id: verticalArtistWrapper
                     width: editorialTypographyStage.height * 0.88
-                    height: 22
+                    height: 18
                     anchors.centerIn: parent
-                    anchors.horizontalCenterOffset: 24
+                    anchors.horizontalCenterOffset: 20
                     rotation: -90
 
                     opacity: Math.max(0.0, (leftMusicStrip.entranceProgress - 0.15) / 0.85)
@@ -458,9 +456,9 @@ WallpaperItem {
                         text: (root.trackArtist !== "" ? root.trackArtist : "LYRICWALL").toUpperCase()
                         color: "#D9B08C"
                         font.family: root.fontFamily
-                        font.pixelSize: 11
+                        font.pixelSize: 10
                         font.weight: Font.SemiBold
-                        font.letterSpacing: 2.2
+                        font.letterSpacing: 2.0
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
@@ -473,12 +471,12 @@ WallpaperItem {
             Column {
                 id: progressBlock
                 anchors.bottom: vinylDisc.top
-                anchors.bottomMargin: 20
+                anchors.bottomMargin: 16
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                spacing: 6
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 5
 
                 Rectangle {
                     width: parent.width
@@ -498,7 +496,7 @@ WallpaperItem {
 
                 Item {
                     width: parent.width
-                    height: 12
+                    height: 11
 
                     function fmtSec(sec) {
                         var s = Math.max(0, Math.floor(sec))
@@ -512,8 +510,8 @@ WallpaperItem {
                         text: parent.fmtSec(root.playbackTime)
                         color: "#B8AFB9"
                         font.family: root.fontFamily
-                        font.pixelSize: 9
-                        font.letterSpacing: 0.6
+                        font.pixelSize: 8
+                        font.letterSpacing: 0.5
                     }
 
                     Text {
@@ -521,8 +519,8 @@ WallpaperItem {
                         text: root.trackDuration > 0 ? parent.fmtSec(root.trackDuration) : "--:--"
                         color: "#8E8590"
                         font.family: root.fontFamily
-                        font.pixelSize: 9
-                        font.letterSpacing: 0.6
+                        font.pixelSize: 8
+                        font.letterSpacing: 0.5
                     }
                 }
             }
@@ -530,7 +528,7 @@ WallpaperItem {
             // Subtle breathing acoustic ring around the vinyl platter
             Rectangle {
                 anchors.centerIn: vinylDisc
-                width: vinylDisc.width + 10 + (6 * leftMusicStrip.ambientPulse)
+                width: vinylDisc.width + 8 + (5 * leftMusicStrip.ambientPulse)
                 height: width
                 radius: width / 2
                 color: "transparent"
@@ -542,7 +540,7 @@ WallpaperItem {
             // Bottom Anchor (Cleared above taskbar): Clean Spinning Vinyl Record
             Item {
                 id: vinylDisc
-                width: Math.min(parent.width * 0.72, 118)
+                width: Math.min(parent.width * 0.74, 104)
                 height: width
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.bottom: parent.bottom
@@ -557,7 +555,7 @@ WallpaperItem {
 
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 10
+                        anchors.margins: 9
                         radius: width / 2
                         color: "transparent"
                         border.color: "#1F242E"
@@ -565,7 +563,7 @@ WallpaperItem {
                     }
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 20
+                        anchors.margins: 18
                         radius: width / 2
                         color: "transparent"
                         border.color: "#1F242E"
@@ -573,7 +571,7 @@ WallpaperItem {
                     }
                     Rectangle {
                         anchors.fill: parent
-                        anchors.margins: 29
+                        anchors.margins: 26
                         radius: width / 2
                         color: "transparent"
                         border.color: "#1F242E"
@@ -582,9 +580,9 @@ WallpaperItem {
 
                     // Specular sheen marker so spin speed is visible
                     Rectangle {
-                        width: 4
-                        height: 4
-                        radius: 2
+                        width: 3.5
+                        height: 3.5
+                        radius: 1.75
                         x: parent.width * 0.24
                         y: parent.height * 0.24
                         color: "#55D9B08C"
@@ -592,7 +590,7 @@ WallpaperItem {
 
                     // Clean solid dusty-rose / warm-amber center label
                     Rectangle {
-                        width: parent.width * 0.34
+                        width: parent.width * 0.35
                         height: width
                         radius: width / 2
                         anchors.centerIn: parent
@@ -601,9 +599,9 @@ WallpaperItem {
                         border.width: 1
 
                         Rectangle {
-                            width: 7
-                            height: 7
-                            radius: 3.5
+                            width: 6
+                            height: 6
+                            radius: 3
                             anchors.centerIn: parent
                             color: "#0D0F14"
                         }
@@ -624,11 +622,11 @@ WallpaperItem {
         // 4. RIGHT FROSTED STRIP: 4 Glassmorphic Practical Widgets (Cleared above taskbar)
         Item {
             id: rightWidgetStrip
-            visible: !bgContainer.isPrivacy && bgContainer.centerLeftX > 40
+            visible: !bgContainer.isPrivacy
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            width: Math.max(0, bgContainer.centerLeftX)
+            width: bgContainer.sideStripWidth
 
             property real cpuPercent: 18
             property real ramPercent: 45
@@ -664,34 +662,34 @@ WallpaperItem {
 
             Column {
                 anchors.fill: parent
-                anchors.topMargin: 22
+                anchors.topMargin: 20
                 anchors.bottomMargin: bgContainer.bottomSafeMargin
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: Math.max(10, (height - 4 * cardSize) / 3)
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
+                spacing: Math.max(8, (height - 4 * cardSize) / 3)
 
-                readonly property real cardSize: Math.min(width, 124)
+                readonly property real cardSize: Math.min(width, 114)
 
                 // Card 1: Digital Clock & Date
                 Rectangle {
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
-                    radius: 16
+                    radius: 14
                     color: "#28FFFFFF"
                     border.color: "#44FFFFFF"
                     border.width: 1
 
                     Column {
                         anchors.centerIn: parent
-                        spacing: 4
+                        spacing: 3
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: Qt.formatTime(rightWidgetStrip.nowTime, "hh:mm")
                             color: "#1E1D24"
                             font.family: root.fontFamily
-                            font.pixelSize: 26
+                            font.pixelSize: 24
                             font.weight: Font.Bold
                         }
 
@@ -700,9 +698,9 @@ WallpaperItem {
                             text: Qt.formatDate(rightWidgetStrip.nowTime, "ddd MMM dd").toUpperCase()
                             color: "#433F4A"
                             font.family: root.fontFamily
-                            font.pixelSize: 9
+                            font.pixelSize: 8
                             font.weight: Font.Medium
-                            font.letterSpacing: 1.0
+                            font.letterSpacing: 0.9
                         }
                     }
                 }
@@ -712,28 +710,28 @@ WallpaperItem {
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
-                    radius: 16
+                    radius: 14
                     color: "#28FFFFFF"
                     border.color: "#44FFFFFF"
                     border.width: 1
 
                     Column {
                         anchors.centerIn: parent
-                        spacing: 10
+                        spacing: 9
 
                         Row {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: 3
-                            height: 24
+                            spacing: 2.5
+                            height: 22
 
                             Repeater {
                                 model: [0.45, 0.85, 0.60, 1.0, 0.72, 0.92, 0.50, 0.78, 0.40]
                                 delegate: Rectangle {
                                     required property real modelData
                                     required property int index
-                                    width: 3
-                                    height: (root.isPlaying && !root.daemonPaused) ? (8 + 16 * modelData) : 6
-                                    radius: 1.5
+                                    width: 2.5
+                                    height: (root.isPlaying && !root.daemonPaused) ? (7 + 15 * modelData) : 5
+                                    radius: 1.25
                                     anchors.verticalCenter: parent.verticalCenter
                                     color: "#3A3542"
 
@@ -745,9 +743,9 @@ WallpaperItem {
                         }
 
                         Rectangle {
-                            width: 24
-                            height: 24
-                            radius: 12
+                            width: 22
+                            height: 22
+                            radius: 11
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: "#4A4352"
 
@@ -755,14 +753,14 @@ WallpaperItem {
                                 anchors.centerIn: parent
                                 text: (root.isPlaying && !root.daemonPaused) ? "❚❚" : "▶"
                                 color: "#F5F2F6"
-                                font.pixelSize: 9
+                                font.pixelSize: 8
                             }
                         }
 
                         Rectangle {
                             width: parent.parent.width * 0.68
-                            height: 3
-                            radius: 1.5
+                            height: 2.5
+                            radius: 1.25
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: "#281E1D24"
 
@@ -771,7 +769,7 @@ WallpaperItem {
                             Rectangle {
                                 width: parent.width * parent.pct
                                 height: parent.height
-                                radius: 1.5
+                                radius: 1.25
                                 color: "#8C6D62"
                             }
                         }
@@ -783,7 +781,7 @@ WallpaperItem {
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
-                    radius: 16
+                    radius: 14
                     color: "#28FFFFFF"
                     border.color: "#44FFFFFF"
                     border.width: 1
@@ -791,15 +789,15 @@ WallpaperItem {
                     Canvas {
                         id: pomoCanvas
                         anchors.fill: parent
-                        anchors.margins: 12
+                        anchors.margins: 10
                         property real ratio: rightWidgetStrip.pomoSeconds / (25 * 60)
                         onRatioChanged: requestPaint()
                         onPaint: {
                             var ctx = getContext("2d")
                             ctx.clearRect(0, 0, width, height)
                             var cx = width / 2, cy = height / 2
-                            var r = Math.min(cx, cy) - 4
-                            ctx.lineWidth = 4
+                            var r = Math.min(cx, cy) - 3
+                            ctx.lineWidth = 3.5
                             ctx.strokeStyle = "rgba(30, 29, 36, 0.14)"
                             ctx.beginPath()
                             ctx.arc(cx, cy, r, 0, Math.PI * 2)
@@ -824,7 +822,7 @@ WallpaperItem {
                             text: (mins < 10 ? "0" : "") + mins + ":" + (secs < 10 ? "0" : "") + secs
                             color: "#1E1D24"
                             font.family: root.fontFamily
-                            font.pixelSize: 15
+                            font.pixelSize: 14
                             font.weight: Font.Bold
                         }
 
@@ -833,8 +831,8 @@ WallpaperItem {
                             text: rightWidgetStrip.pomoRunning ? "ACTIVE" : "FOCUS"
                             color: "#4B4652"
                             font.family: root.fontFamily
-                            font.pixelSize: 8
-                            font.letterSpacing: 1.1
+                            font.pixelSize: 7
+                            font.letterSpacing: 1.0
                         }
                     }
 
@@ -853,17 +851,17 @@ WallpaperItem {
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
-                    radius: 16
+                    radius: 14
                     color: "#28FFFFFF"
                     border.color: "#44FFFFFF"
                     border.width: 1
 
                     Row {
                         anchors.centerIn: parent
-                        spacing: 8
+                        spacing: 6
 
                         Column {
-                            spacing: 4
+                            spacing: 3
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: "CPU"
@@ -873,8 +871,8 @@ WallpaperItem {
                                 font.weight: Font.Bold
                             }
                             Item {
-                                width: 40
-                                height: 40
+                                width: 36
+                                height: 36
                                 Canvas {
                                     anchors.fill: parent
                                     property real val: rightWidgetStrip.cpuPercent / 100.0
@@ -882,8 +880,8 @@ WallpaperItem {
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.clearRect(0, 0, width, height)
-                                        var cx = width / 2, cy = height / 2, r = 16
-                                        ctx.lineWidth = 3.5
+                                        var cx = width / 2, cy = height / 2, r = 14
+                                        ctx.lineWidth = 3
                                         ctx.strokeStyle = "rgba(30, 29, 36, 0.15)"
                                         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke()
                                         ctx.strokeStyle = "#8C6D62"
@@ -895,14 +893,14 @@ WallpaperItem {
                                     text: rightWidgetStrip.cpuPercent + "%"
                                     color: "#1E1D24"
                                     font.family: root.fontFamily
-                                    font.pixelSize: 9
+                                    font.pixelSize: 8
                                     font.weight: Font.Bold
                                 }
                             }
                         }
 
                         Column {
-                            spacing: 4
+                            spacing: 3
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: "RAM"
@@ -912,8 +910,8 @@ WallpaperItem {
                                 font.weight: Font.Bold
                             }
                             Item {
-                                width: 40
-                                height: 40
+                                width: 36
+                                height: 36
                                 Canvas {
                                     anchors.fill: parent
                                     property real val: rightWidgetStrip.ramPercent / 100.0
@@ -921,8 +919,8 @@ WallpaperItem {
                                     onPaint: {
                                         var ctx = getContext("2d")
                                         ctx.clearRect(0, 0, width, height)
-                                        var cx = width / 2, cy = height / 2, r = 16
-                                        ctx.lineWidth = 3.5
+                                        var cx = width / 2, cy = height / 2, r = 14
+                                        ctx.lineWidth = 3
                                         ctx.strokeStyle = "rgba(30, 29, 36, 0.15)"
                                         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke()
                                         ctx.strokeStyle = "#6F5B6E"
@@ -934,7 +932,7 @@ WallpaperItem {
                                     text: rightWidgetStrip.ramPercent + "%"
                                     color: "#1E1D24"
                                     font.family: root.fontFamily
-                                    font.pixelSize: 9
+                                    font.pixelSize: 8
                                     font.weight: Font.Bold
                                 }
                             }
