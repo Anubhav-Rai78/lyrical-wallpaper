@@ -9,13 +9,13 @@ import QtWebSockets
 PlasmoidItem {
     id: dockRoot
 
-    // Keep background transparent so the wallpaper's frosted pillarbox shows through
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
     Plasmoid.status: noteInput.activeFocus ? PlasmaCore.Types.AcceptingInputStatus : PlasmaCore.Types.ActiveStatus
 
     implicitWidth: 132
     implicitHeight: 920
 
+    property bool wsConnected: false
     property bool isPlaying: false
     property bool daemonPaused: false
     property real playbackTime: 0.0
@@ -50,7 +50,7 @@ PlasmoidItem {
 
     Settings {
         id: noteStorage
-        category: "StickyNote"
+        category: "LyricWallStickyNote"
         property string noteText: ""
     }
 
@@ -61,25 +61,42 @@ PlasmoidItem {
         onTextMessageReceived: function(message) {
             try {
                 var data = JSON.parse(message)
+                var st = data.status || data
                 var prevPlay = dockRoot.isPlaying
                 var prevPause = dockRoot.daemonPaused
+
                 if (data.playing !== undefined) dockRoot.isPlaying = Boolean(data.playing)
+                else if (st.state !== undefined) dockRoot.isPlaying = (st.state === "playing")
+
                 if (data.paused !== undefined) dockRoot.daemonPaused = Boolean(data.paused)
+                else if (st.paused !== undefined) dockRoot.daemonPaused = Boolean(st.paused)
+
                 if (prevPlay !== dockRoot.isPlaying || prevPause !== dockRoot.daemonPaused) {
                     dockRoot.lastRemoteStateEpoch = Date.now()
                 }
+
                 if (data.position_ms !== undefined) dockRoot.playbackTime = Number(data.position_ms) / 1000.0
+                else if (st.time_pos !== undefined) dockRoot.playbackTime = Number(st.time_pos)
+
                 if (data.duration_ms !== undefined) dockRoot.trackDuration = Number(data.duration_ms) / 1000.0
+                else if (st.duration !== undefined) dockRoot.trackDuration = Number(st.duration)
+
+                dockRoot.wsConnected = true
             } catch (e) {}
         }
         onStatusChanged: function(status) {
-            if (status === WebSocket.Error || status === WebSocket.Closed) reconnectTimer.restart()
+            if (status === WebSocket.Error || status === WebSocket.Closed) {
+                dockRoot.wsConnected = false
+                reconnectTimer.restart()
+            } else if (status === WebSocket.Open) {
+                dockRoot.wsConnected = true
+            }
         }
     }
 
     Timer {
         id: reconnectTimer
-        interval: 2500
+        interval: 2000
         onTriggered: {
             runtimeSettings.sync()
             wsClient.active = false
@@ -103,33 +120,39 @@ PlasmoidItem {
         }
     }
 
-    // Priority & debounce guard: prevents duplicate firing if taskbar widget was clicked simultaneously
+    // Synced player action matching http_api.py (/v1/player/play|pause|next|prev) + WebSocket command
     function sendPlayerAction(action) {
         var now = Date.now()
-        if (now - dockRoot.lastCommandEpoch < 350) return
-        if (action === "toggle" && (now - dockRoot.lastRemoteStateEpoch < 350)) return
+        // 450ms priority mutex: if taskbar widget & dock are clicked simultaneously, only one executes
+        if (now - dockRoot.lastCommandEpoch < 450) return
+        if (action === "toggle" && (now - dockRoot.lastRemoteStateEpoch < 450)) return
         dockRoot.lastCommandEpoch = now
 
-        var endpoint = action
+        var resolved = action
         if (action === "toggle") {
-            endpoint = (dockRoot.isPlaying && !dockRoot.daemonPaused) ? "pause" : "resume"
+            resolved = (dockRoot.isPlaying && !dockRoot.daemonPaused) ? "pause" : "play"
         }
 
-        // Optimistic UI sync; WebSocket snapshot confirms authoritative state
-        if (endpoint === "pause") {
+        // Optimistic local state update; WebSocket snapshot confirms authoritative state
+        if (resolved === "pause") {
             dockRoot.daemonPaused = true
-        } else if (endpoint === "resume") {
+        } else if (resolved === "play") {
             dockRoot.isPlaying = true
             dockRoot.daemonPaused = false
         }
 
-        var xhr = new XMLHttpRequest()
-        var port = runtimeSettings.wsPort || 8765
-        xhr.open("POST", "http://127.0.0.1:" + port + "/v1/player/" + endpoint)
-        if (runtimeSettings.token !== "") {
-            xhr.setRequestHeader("Authorization", "Bearer " + runtimeSettings.token)
+        if (dockRoot.wsConnected) {
+            var payload = { "type": "command", "action": resolved }
+            wsClient.sendTextMessage(JSON.stringify(payload))
+        } else {
+            var xhr = new XMLHttpRequest()
+            var port = runtimeSettings.wsPort || 8765
+            xhr.open("POST", "http://127.0.0.1:" + port + "/v1/player/" + resolved)
+            if (runtimeSettings.token !== "") {
+                xhr.setRequestHeader("Authorization", "Bearer " + runtimeSettings.token)
+            }
+            xhr.send()
         }
-        xhr.send()
     }
 
     Column {
@@ -139,9 +162,8 @@ PlasmoidItem {
 
         readonly property real cardSize: Math.min(width, 120)
 
-        // 1. Quick Sticky Notes Card (Replaces Clock Widget)
+        // 1. Quick Sticky Notes Card
         Rectangle {
-            id: noteCard
             width: parent.cardSize
             height: parent.cardSize
             anchors.horizontalCenter: parent.horizontalCenter
@@ -151,7 +173,6 @@ PlasmoidItem {
             border.width: 1
             clip: true
 
-            // Header bar
             Item {
                 id: noteHeader
                 anchors.top: parent.top
@@ -165,7 +186,7 @@ PlasmoidItem {
                 Text {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "NOTE"
+                    text: "NOTES"
                     color: "#3A3542"
                     font.family: "Poppins"
                     font.pixelSize: 8
@@ -173,7 +194,6 @@ PlasmoidItem {
                     font.letterSpacing: 1.0
                 }
 
-                // Clear note button
                 Rectangle {
                     visible: noteInput.text.length > 0
                     width: 14
@@ -235,7 +255,7 @@ PlasmoidItem {
             }
         }
 
-        // 2. Interactive Music Controller & Spectrum Card (Synced with Taskbar Widget)
+        // 2. Synced Music Controller (Prev | Play/Pause | Next) + Live Spectrum
         Rectangle {
             id: audioCard
             width: parent.cardSize
@@ -250,7 +270,6 @@ PlasmoidItem {
                 anchors.centerIn: parent
                 spacing: 8
 
-                // Live spectrum visualizer
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 2.5
@@ -263,23 +282,21 @@ PlasmoidItem {
                             required property int index
                             width: 2.5
                             height: (dockRoot.isPlaying && !dockRoot.daemonPaused)
-                                ? (6 + 14 * Math.abs(Math.sin((dockRoot.playbackTime * 3.2) + index * 0.9)) * modelData)
+                                ? (6 + 14 * Math.abs(Math.sin((dockRoot.playbackTime * 3.4) + index * 0.9)) * modelData)
                                 : 5
                             radius: 1.25
                             anchors.verticalCenter: parent.verticalCenter
                             color: "#3A3542"
 
-                            Behavior on height { NumberAnimation { duration: 180 } }
+                            Behavior on height { NumberAnimation { duration: 160 } }
                         }
                     }
                 }
 
-                // Transport buttons: Previous | Play/Pause | Next
                 Row {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: 6
 
-                    // Previous Track
                     Rectangle {
                         width: 22
                         height: 22
@@ -303,7 +320,6 @@ PlasmoidItem {
                         }
                     }
 
-                    // Play / Pause Lyrics & Audio
                     Rectangle {
                         width: 28
                         height: 28
@@ -327,7 +343,6 @@ PlasmoidItem {
                         }
                     }
 
-                    // Next Track
                     Rectangle {
                         width: 22
                         height: 22
@@ -352,7 +367,6 @@ PlasmoidItem {
                     }
                 }
 
-                // Thin progress track
                 Rectangle {
                     width: audioCard.width * 0.72
                     height: 2.5
@@ -372,9 +386,8 @@ PlasmoidItem {
             }
         }
 
-        // 3. Interactive Pomodoro Focus Timer (Click = Start/Pause, Double-Click = Reset, Wheel = +/- 5m)
+        // 3. Interactive Focus Timer (Click = Start/Pause, Double-Click = Reset, Wheel = +/- 5m)
         Rectangle {
-            id: pomoCard
             width: parent.cardSize
             height: parent.cardSize
             anchors.horizontalCenter: parent.horizontalCenter
@@ -450,7 +463,7 @@ PlasmoidItem {
             }
         }
 
-        // 4. Native Linux CPU & RAM Telemetry Card (KSystemStats, no GPU)
+        // 4. Live Native Linux CPU & RAM Telemetry (KSystemStats, no GPU)
         Rectangle {
             width: parent.cardSize
             height: parent.cardSize
