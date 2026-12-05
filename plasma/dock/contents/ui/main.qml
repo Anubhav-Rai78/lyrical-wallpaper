@@ -10,7 +10,9 @@ PlasmoidItem {
     id: dockRoot
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
-    Plasmoid.status: noteInput.activeFocus ? PlasmaCore.Types.AcceptingInputStatus : PlasmaCore.Types.PassiveStatus
+    Plasmoid.status: dockRoot.privacyMode
+        ? PlasmaCore.Types.HiddenStatus
+        : (noteInput.activeFocus ? PlasmaCore.Types.AcceptingInputStatus : PlasmaCore.Types.PassiveStatus)
 
     implicitWidth: 132
     implicitHeight: 920
@@ -19,6 +21,7 @@ PlasmoidItem {
     property string wsToken: runtimeSettings.token
     property bool wsConnected: false
     property bool isPlaying: false
+    property bool privacyMode: false
     property real playbackTime: 0.0
     property real trackDuration: 0.0
     property int reconnectInterval: 1000
@@ -28,16 +31,18 @@ PlasmoidItem {
     property double lastCommandEpoch: 0
     property double lastRemoteStateEpoch: 0
 
-    // Native KDE Plasma 6 KSystemStats sensors (CPU & RAM only, zero shell overhead)
+    // Native KDE Plasma 6 KSystemStats sensors (paused automatically in privacy mode)
     Sensors.Sensor {
         id: cpuSensor
         sensorId: "cpu/all/usage"
+        enabled: !dockRoot.privacyMode
         updateRateLimit: 1500
     }
 
     Sensors.Sensor {
         id: ramSensor
         sensorId: "memory/physical/usedPercent"
+        enabled: !dockRoot.privacyMode
         updateRateLimit: 1500
     }
 
@@ -66,6 +71,13 @@ PlasmoidItem {
                 var data = JSON.parse(message)
                 var st = data.status || data
                 var prevPlaying = dockRoot.isPlaying
+
+                if (data.privacy_mode !== undefined) {
+                    dockRoot.privacyMode = Boolean(data.privacy_mode)
+                    if (dockRoot.privacyMode && noteInput.activeFocus) {
+                        noteInput.focus = false
+                    }
+                }
 
                 if (data.playing !== undefined) dockRoot.isPlaying = Boolean(data.playing)
                 else if (st.state !== undefined) dockRoot.isPlaying = (st.state === "playing")
@@ -122,7 +134,7 @@ PlasmoidItem {
     Timer {
         interval: 1000
         repeat: true
-        running: true
+        running: !dockRoot.privacyMode && (dockRoot.isPlaying || dockRoot.pomoRunning)
         onTriggered: {
             if (dockRoot.isPlaying) {
                 dockRoot.playbackTime += 1.0
@@ -135,7 +147,6 @@ PlasmoidItem {
         }
     }
 
-    // Identical command protocol to plasma/controls/contents/ui/main.qml + 450ms priority lock
     function sendCommand(actionName) {
         var now = Date.now()
         if (now - dockRoot.lastCommandEpoch < 450) return
@@ -158,19 +169,30 @@ PlasmoidItem {
     }
 
     Column {
+        id: dockColumn
         anchors.fill: parent
         anchors.margins: 4
         spacing: Math.max(10, (height - 4 * cardSize) / 3)
+        opacity: dockRoot.privacyMode ? 0.0 : 1.0
+        visible: opacity > 0.001
+        enabled: !dockRoot.privacyMode
+
+        transform: Translate {
+            x: dockRoot.privacyMode ? 28 : 0
+            Behavior on x { NumberAnimation { duration: 550; easing.type: Easing.InOutCubic } }
+        }
+
+        Behavior on opacity { NumberAnimation { duration: 450; easing.type: Easing.InOutCubic } }
 
         readonly property real cardSize: Math.min(width, 120)
 
-        // 1. Quick Sticky Notes Card (Replaces Clock)
+        // 1. Quick Sticky Notes Card
         Rectangle {
             width: parent.cardSize
             height: parent.cardSize
             anchors.horizontalCenter: parent.horizontalCenter
             radius: 15
-            color: noteInput.activeFocus ? "#48FFFFFF" : "#32FFFFFF"
+            color: noteInput.activeFocus ? "#CCF3EFF5" : "#A8EAE5EC"
             border.color: noteInput.activeFocus ? "#B6826C" : "#55FFFFFF"
             border.width: 1
             clip: true
@@ -388,13 +410,13 @@ PlasmoidItem {
             }
         }
 
-        // 3. Interactive Focus Timer (Click = Start/Pause, Double-Click = Reset, Wheel = +/- 5m)
+        // 3. Interactive Focus Timer
         Rectangle {
             width: parent.cardSize
             height: parent.cardSize
             anchors.horizontalCenter: parent.horizontalCenter
             radius: 15
-            color: pomoMouse.containsMouse ? "#45FFFFFF" : "#32FFFFFF"
+            color: pomoMouse.containsMouse ? "#C4F3EFF5" : "#A8EAE5EC"
             border.color: dockRoot.pomoRunning ? "#B6826C" : "#55FFFFFF"
             border.width: 1
 
@@ -465,7 +487,7 @@ PlasmoidItem {
             }
         }
 
-        // 4. Native Linux CPU & RAM Telemetry (KSystemStats, no GPU)
+        // 4. Native Linux CPU & RAM Telemetry (KSystemStats)
         Rectangle {
             width: parent.cardSize
             height: parent.cardSize
