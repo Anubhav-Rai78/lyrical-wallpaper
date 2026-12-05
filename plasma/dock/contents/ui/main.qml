@@ -10,16 +10,19 @@ PlasmoidItem {
     id: dockRoot
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
-    Plasmoid.status: noteInput.activeFocus ? PlasmaCore.Types.AcceptingInputStatus : PlasmaCore.Types.ActiveStatus
+    Plasmoid.status: noteInput.activeFocus ? PlasmaCore.Types.AcceptingInputStatus : PlasmaCore.Types.PassiveStatus
 
     implicitWidth: 132
     implicitHeight: 920
 
+    property int wsPort: runtimeSettings.wsPort > 0 ? runtimeSettings.wsPort : 8765
+    property string wsToken: runtimeSettings.token
     property bool wsConnected: false
     property bool isPlaying: false
-    property bool daemonPaused: false
     property real playbackTime: 0.0
     property real trackDuration: 0.0
+    property int reconnectInterval: 1000
+
     property int pomoSeconds: 25 * 60
     property bool pomoRunning: false
     property double lastCommandEpoch: 0
@@ -56,22 +59,18 @@ PlasmoidItem {
 
     WebSocket {
         id: wsClient
-        url: runtimeSettings.token !== "" ? ("ws://127.0.0.1:" + (runtimeSettings.wsPort || 8765) + "/?token=" + runtimeSettings.token) : ""
-        active: runtimeSettings.token !== ""
+        url: dockRoot.wsToken !== "" ? ("ws://127.0.0.1:" + dockRoot.wsPort + "/?token=" + dockRoot.wsToken) : ""
+        active: dockRoot.wsToken !== ""
         onTextMessageReceived: function(message) {
             try {
                 var data = JSON.parse(message)
                 var st = data.status || data
-                var prevPlay = dockRoot.isPlaying
-                var prevPause = dockRoot.daemonPaused
+                var prevPlaying = dockRoot.isPlaying
 
                 if (data.playing !== undefined) dockRoot.isPlaying = Boolean(data.playing)
                 else if (st.state !== undefined) dockRoot.isPlaying = (st.state === "playing")
 
-                if (data.paused !== undefined) dockRoot.daemonPaused = Boolean(data.paused)
-                else if (st.paused !== undefined) dockRoot.daemonPaused = Boolean(st.paused)
-
-                if (prevPlay !== dockRoot.isPlaying || prevPause !== dockRoot.daemonPaused) {
+                if (prevPlaying !== dockRoot.isPlaying) {
                     dockRoot.lastRemoteStateEpoch = Date.now()
                 }
 
@@ -82,6 +81,7 @@ PlasmoidItem {
                 else if (st.duration !== undefined) dockRoot.trackDuration = Number(st.duration)
 
                 dockRoot.wsConnected = true
+                dockRoot.reconnectInterval = 1000
             } catch (e) {}
         }
         onStatusChanged: function(status) {
@@ -90,17 +90,32 @@ PlasmoidItem {
                 reconnectTimer.restart()
             } else if (status === WebSocket.Open) {
                 dockRoot.wsConnected = true
+                dockRoot.reconnectInterval = 1000
             }
         }
     }
 
     Timer {
         id: reconnectTimer
-        interval: 2000
+        interval: dockRoot.reconnectInterval
+        running: false
+        repeat: false
         onTriggered: {
             runtimeSettings.sync()
             wsClient.active = false
-            if (runtimeSettings.token !== "") wsClient.active = true
+            if (dockRoot.wsToken !== "") wsClient.active = true
+            dockRoot.reconnectInterval = Math.min(8000, dockRoot.reconnectInterval * 2)
+        }
+    }
+
+    Timer {
+        id: tokenPollTimer
+        interval: 2000
+        repeat: true
+        running: !dockRoot.wsConnected
+        onTriggered: {
+            runtimeSettings.sync()
+            if (dockRoot.wsToken !== "" && !wsClient.active) wsClient.active = true
         }
     }
 
@@ -109,7 +124,7 @@ PlasmoidItem {
         repeat: true
         running: true
         onTriggered: {
-            if (dockRoot.isPlaying && !dockRoot.daemonPaused) {
+            if (dockRoot.isPlaying) {
                 dockRoot.playbackTime += 1.0
             }
             if (dockRoot.pomoRunning && dockRoot.pomoSeconds > 0) {
@@ -120,36 +135,23 @@ PlasmoidItem {
         }
     }
 
-    // Synced player action matching http_api.py (/v1/player/play|pause|next|prev) + WebSocket command
-    function sendPlayerAction(action) {
+    // Identical command protocol to plasma/controls/contents/ui/main.qml + 450ms priority lock
+    function sendCommand(actionName) {
         var now = Date.now()
-        // 450ms priority mutex: if taskbar widget & dock are clicked simultaneously, only one executes
         if (now - dockRoot.lastCommandEpoch < 450) return
-        if (action === "toggle" && (now - dockRoot.lastRemoteStateEpoch < 450)) return
+        if ((actionName === "play" || actionName === "pause") && (now - dockRoot.lastRemoteStateEpoch < 450)) return
         dockRoot.lastCommandEpoch = now
 
-        var resolved = action
-        if (action === "toggle") {
-            resolved = (dockRoot.isPlaying && !dockRoot.daemonPaused) ? "pause" : "play"
-        }
-
-        // Optimistic local state update; WebSocket snapshot confirms authoritative state
-        if (resolved === "pause") {
-            dockRoot.daemonPaused = true
-        } else if (resolved === "play") {
-            dockRoot.isPlaying = true
-            dockRoot.daemonPaused = false
-        }
+        if (actionName === "pause") dockRoot.isPlaying = false
+        else if (actionName === "play") dockRoot.isPlaying = true
 
         if (dockRoot.wsConnected) {
-            var payload = { "type": "command", "action": resolved }
-            wsClient.sendTextMessage(JSON.stringify(payload))
+            wsClient.sendTextMessage(JSON.stringify({ "type": "command", "action": actionName }))
         } else {
             var xhr = new XMLHttpRequest()
-            var port = runtimeSettings.wsPort || 8765
-            xhr.open("POST", "http://127.0.0.1:" + port + "/v1/player/" + resolved)
-            if (runtimeSettings.token !== "") {
-                xhr.setRequestHeader("Authorization", "Bearer " + runtimeSettings.token)
+            xhr.open("POST", "http://127.0.0.1:" + dockRoot.wsPort + "/v1/player/" + actionName)
+            if (dockRoot.wsToken !== "") {
+                xhr.setRequestHeader("Authorization", "Bearer " + dockRoot.wsToken)
             }
             xhr.send()
         }
@@ -162,7 +164,7 @@ PlasmoidItem {
 
         readonly property real cardSize: Math.min(width, 120)
 
-        // 1. Quick Sticky Notes Card
+        // 1. Quick Sticky Notes Card (Replaces Clock)
         Rectangle {
             width: parent.cardSize
             height: parent.cardSize
@@ -281,7 +283,7 @@ PlasmoidItem {
                             required property real modelData
                             required property int index
                             width: 2.5
-                            height: (dockRoot.isPlaying && !dockRoot.daemonPaused)
+                            height: dockRoot.isPlaying
                                 ? (6 + 14 * Math.abs(Math.sin((dockRoot.playbackTime * 3.4) + index * 0.9)) * modelData)
                                 : 5
                             radius: 1.25
@@ -316,7 +318,7 @@ PlasmoidItem {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: dockRoot.sendPlayerAction("prev")
+                            onClicked: dockRoot.sendCommand("prev")
                         }
                     }
 
@@ -329,7 +331,7 @@ PlasmoidItem {
 
                         Text {
                             anchors.centerIn: parent
-                            text: (dockRoot.isPlaying && !dockRoot.daemonPaused) ? "❚❚" : "▶"
+                            text: dockRoot.isPlaying ? "❚❚" : "▶"
                             color: "#F5F2F6"
                             font.pixelSize: 9
                         }
@@ -339,7 +341,7 @@ PlasmoidItem {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: dockRoot.sendPlayerAction("toggle")
+                            onClicked: dockRoot.sendCommand(dockRoot.isPlaying ? "pause" : "play")
                         }
                     }
 
@@ -362,7 +364,7 @@ PlasmoidItem {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: dockRoot.sendPlayerAction("next")
+                            onClicked: dockRoot.sendCommand("next")
                         }
                     }
                 }
@@ -463,7 +465,7 @@ PlasmoidItem {
             }
         }
 
-        // 4. Live Native Linux CPU & RAM Telemetry (KSystemStats, no GPU)
+        // 4. Native Linux CPU & RAM Telemetry (KSystemStats, no GPU)
         Rectangle {
             width: parent.cardSize
             height: parent.cardSize

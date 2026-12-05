@@ -11,7 +11,7 @@
         "Id": "com.lyricwall.dock",
         "License": "GPL-3.0-or-later",
         "Name": "LyricWall Glass Dock",
-        "Version": "1.1"
+        "Version": "1.2"
     },
     "X-Plasma-API-Minimum-Version": "6.0"
 }
