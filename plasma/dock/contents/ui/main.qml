@@ -264,7 +264,7 @@ PlasmoidItem {
             height: parent.cardSize
             anchors.horizontalCenter: parent.horizontalCenter
             radius: 15
-            color: "#32FFFFFF"
+            color: "#A8EAE5EC"
             border.color: "#55FFFFFF"
             border.width: 1
 
@@ -471,7 +471,7 @@ PlasmoidItem {
             height: parent.cardSize
             anchors.horizontalCenter: parent.horizontalCenter
             radius: 15
-            color: "#32FFFFFF"
+            color: "#A8EAE5EC"
             border.color: "#55FFFFFF"
             border.width: 1
 

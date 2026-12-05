@@ -45,6 +45,25 @@ WallpaperItem {
     property real trackDuration: 0.0
     property int trackGen: -1
 
+    // Privacy Shoji Gate transition state (1.0 = closed privacy gate, 0.0 = open live view)
+    readonly property bool privacyActive: root.privacyMode || root.wallpaperState === "PRIVACY"
+    property real gateProgress: privacyActive ? 1.0 : 0.0
+    readonly property string privacyGateImage: StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/privacy_gate.jpg"
+
+    onPrivacyActiveChanged: {
+        gateAnim.stop()
+        gateAnim.to = root.privacyActive ? 1.0 : 0.0
+        gateAnim.easing.type = root.privacyActive ? Easing.InOutCubic : Easing.OutQuart
+        gateAnim.start()
+    }
+
+    NumberAnimation {
+        id: gateAnim
+        target: root
+        property: "gateProgress"
+        duration: 850
+    }
+
     // Sync & priority timestamps to prevent duplicate commands when clicking taskbar + wallpaper together
     property double lastCommandEpoch: 0
     property double lastRemoteStateEpoch: 0
@@ -302,7 +321,8 @@ WallpaperItem {
         anchors.fill: parent
         color: "#0e121c"
 
-        readonly property bool isPrivacy: root.privacyMode || root.wallpaperState === "PRIVACY"
+        readonly property bool isPrivacy: root.privacyActive
+        readonly property bool liveSceneVisible: root.gateProgress < 0.999
         readonly property bool isDefaultBorderImg: runtimeSettings.wallpaperImage.toLowerCase().indexOf("white border") !== -1
         readonly property string imgSource: {
             if (isPrivacy || runtimeSettings.wallpaperImage === "") return ""
@@ -316,6 +336,7 @@ WallpaperItem {
         // 1. Blurred ambient backdrop sampled from the clean borderless bedroom photo
         Image {
             id: ambientSource
+            cache: false
             anchors.fill: parent
             source: bgContainer.imgSource
             fillMode: Image.PreserveAspectCrop
@@ -325,7 +346,7 @@ WallpaperItem {
         MultiEffect {
             anchors.fill: parent
             source: ambientSource
-            visible: !bgContainer.isPrivacy && ambientSource.status === Image.Ready
+            visible: bgContainer.liveSceneVisible && ambientSource.status === Image.Ready
             blurEnabled: true
             blur: 1.0
             blurMax: 64
@@ -337,7 +358,7 @@ WallpaperItem {
         // Subtle nocturnal indigo/taupe atmospheric wash over the side pillarboxes
         Rectangle {
             anchors.fill: parent
-            visible: !bgContainer.isPrivacy
+            visible: bgContainer.liveSceneVisible
             gradient: Gradient {
                 orientation: Gradient.Horizontal
                 GradientStop { position: 0.00; color: "#55182238" }
@@ -350,6 +371,7 @@ WallpaperItem {
         // 2. Sharp, 100% border-free central bedroom photo at original sleek ratio
         Image {
             id: wallpaperImage
+            cache: false
             x: bgContainer.sideStripWidth
             y: 0
             width: bgContainer.centerWidth
@@ -357,12 +379,12 @@ WallpaperItem {
             source: bgContainer.imgSource
             fillMode: Image.PreserveAspectCrop
             smooth: true
-            visible: !bgContainer.isPrivacy
+            visible: bgContainer.liveSceneVisible
         }
 
         // Crisp 1px translucent hairline borders separating center photo from frosted side panels
         Rectangle {
-            visible: !bgContainer.isPrivacy
+            visible: bgContainer.liveSceneVisible
             x: bgContainer.sideStripWidth
             y: 0
             width: 1
@@ -371,7 +393,7 @@ WallpaperItem {
         }
 
         Rectangle {
-            visible: !bgContainer.isPrivacy
+            visible: bgContainer.liveSceneVisible
             x: bgContainer.sideStripWidth + bgContainer.centerWidth - 1
             y: 0
             width: 1
@@ -382,7 +404,7 @@ WallpaperItem {
         // 3. LEFT FROSTED STRIP: Big Kinetic Editorial Song/Artist Typography + Acoustic Vinyl
         Item {
             id: leftMusicStrip
-            visible: !bgContainer.isPrivacy
+            visible: bgContainer.liveSceneVisible
             anchors.left: parent.left
             anchors.top: parent.top
             anchors.bottom: parent.bottom
@@ -654,17 +676,93 @@ WallpaperItem {
             }
         }
 
-        // Privacy dim overlay
-        Rectangle {
+        // 5. Two-Panel Sliding Shoji Gate (Static single-layer when closed; hidden when open)
+        Item {
+            id: privacyShojiGate
             anchors.fill: parent
-            color: "#090d16"
-            opacity: bgContainer.isPrivacy ? 0.96 : 0.0
+            visible: root.gateProgress > 0.001
+            clip: true
+            z: 20
+
+            readonly property real splitRatio: 0.502
+            readonly property real leftDoorW: width * splitRatio
+            readonly property real rightDoorW: width - leftDoorW
+
+            // Left Sliding Shoji Screen Half
+            Item {
+                id: leftShojiDoor
+                x: -width * (1.0 - root.gateProgress)
+                y: 0
+                width: privacyShojiGate.leftDoorW
+                height: parent.height
+                clip: true
+
+                Image {
+                    x: 0
+                    y: 0
+                    width: privacyShojiGate.width
+                    height: privacyShojiGate.height
+                    source: bgContainer.imgSource !== "" || true ? root.privacyGateImage : ""
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: false
+                    smooth: true
+                }
+
+                // Subtle inner wooden edge shadow during motion
+                Rectangle {
+                    visible: root.gateProgress < 0.999
+                    anchors.right: parent.right
+                    top: parent.top
+                    bottom: parent.bottom
+                    width: 10
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "transparent" }
+                        GradientStop { position: 1.0; color: "#88000000" }
+                    }
+                }
+            }
+
+            // Right Sliding Shoji Screen Half
+            Item {
+                id: rightShojiDoor
+                x: privacyShojiGate.leftDoorW + (width * (1.0 - root.gateProgress))
+                y: 0
+                width: privacyShojiGate.rightDoorW
+                height: parent.height
+                clip: true
+
+                Image {
+                    x: -privacyShojiGate.leftDoorW
+                    y: 0
+                    width: privacyShojiGate.width
+                    height: privacyShojiGate.height
+                    source: root.privacyGateImage
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: false
+                    smooth: true
+                }
+
+                // Subtle inner wooden edge shadow during motion
+                Rectangle {
+                    visible: root.gateProgress < 0.999
+                    anchors.left: parent.left
+                    top: parent.top
+                    bottom: parent.bottom
+                    width: 10
+                    gradient: Gradient {
+                        orientation: Gradient.Horizontal
+                        GradientStop { position: 0.0; color: "#88000000" }
+                        GradientStop { position: 1.0; color: "transparent" }
+                    }
+                }
+            }
         }
     }
 
     Item {
         id: lyricColumnContainer
-        visible: !root.privacyMode && (root.useABCDFixture || (root.lines && root.lines.length > 0))
+        visible: (root.gateProgress < 0.999) && (root.useABCDFixture || (root.lines && root.lines.length > 0))
         x: parent.width * 0.535
         y: parent.height * 0.02
         width: parent.width * 0.365
