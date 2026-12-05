@@ -27,15 +27,7 @@ WallpaperItem {
         source: "../fonts/Poppins-SemiBold.ttf"
     }
     property string fontFamily: spotifyBoldFont.status === FontLoader.Ready ? spotifyBoldFont.name : "Poppins"
-        Settings {
-        id: themeSettings
-        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/lyricwall/theme.ini"
-        property string preset: "gta6"
-    }
-
-    readonly property bool isGtaTheme: themeSettings.preset === "gta6"
-    readonly property string subjectFgImage: StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/subject_fg.png"
-    property string textColor: isGtaTheme ? "#F8F3FF" : "#141414"
+    property string textColor: "#141414"
     property bool debugOverlay: false
     property bool useABCDFixture: false
     property string testModeVariant: ""
@@ -388,14 +380,6 @@ WallpaperItem {
             fillMode: Image.PreserveAspectCrop
             smooth: true
             visible: bgContainer.liveSceneVisible
-        }
-
-        GtaViceOverlay {
-            id: gtaViceLayer
-            active: root.isGtaTheme && bgContainer.liveSceneVisible
-            centerX: bgContainer.sideStripWidth
-            centerWidth: bgContainer.centerWidth
-            z: 2
         }
 
         // Crisp 1px translucent hairline borders separating center photo from frosted side panels
@@ -780,7 +764,6 @@ WallpaperItem {
 
     Item {
         id: lyricColumnContainer
-        z: 3
         visible: (root.gateProgress < 0.999) && (root.useABCDFixture || (root.lines && root.lines.length > 0))
         x: parent.width * 0.535
         y: parent.height * 0.02
@@ -955,8 +938,6 @@ WallpaperItem {
             y: 0
             text: textVal
             color: root.textColor
-            style: root.isGtaTheme ? Text.Outline : Text.Normal
-            styleColor: root.isGtaTheme ? "#4D7B3FE4" : "transparent"
             renderType: Text.QtRendering
             antialiasing: true
             smooth: true
@@ -981,20 +962,6 @@ WallpaperItem {
         }
 
         Component.onCompleted: updateLayout()
-    }
-
-    // 3D Depth Foreground Cutout (z: 4) — tucks overlapping lyrics behind you & your laptop
-    Image {
-        id: subjectCutoutLayer
-        visible: root.isGtaTheme && bgContainer.liveSceneVisible && status === Image.Ready
-        z: 4
-        x: bgContainer.sideStripWidth
-        y: 0
-        width: bgContainer.centerWidth
-        height: parent.height
-        source: root.subjectFgImage
-        fillMode: Image.PreserveAspectCrop
-        smooth: true
     }
 
     Rectangle {
