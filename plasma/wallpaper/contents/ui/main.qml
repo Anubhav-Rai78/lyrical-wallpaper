@@ -1,11 +1,13 @@
 /*
-- LyricWall live synced-lyrics wallpaper
+- LyricWall live synced-lyrics wallpaper (Cohesive Triptych Edition)
 - License: GPL-3.0-or-later
  */
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Effects
 import QtCore
 import org.kde.plasma.plasmoid
+import org.kde.plasma.plasma5support as Plasma5Support
 import QtWebSockets
 
 WallpaperItem {
@@ -40,7 +42,20 @@ WallpaperItem {
     property real localTrackPosition: 0.0
     property bool isPlaying: false
     property real serverPosition: 0.0
+    property real trackDuration: 0.0
     property int trackGen: -1
+
+    // Active track metadata for Left Music Strip
+    property string trackTitle: ""
+    property string trackArtist: ""
+    property string trackId: ""
+    property string explicitArtUrl: ""
+    readonly property string resolvedArtUrl: {
+        if (root.privacyMode || root.wallpaperState === "PRIVACY") return ""
+        if (root.explicitArtUrl !== "") return root.explicitArtUrl
+        if (root.trackId !== "") return "https://i.ytimg.com/vi/" + root.trackId + "/hqdefault.jpg"
+        return ""
+    }
 
     Settings {
         id: runtimeSettings
@@ -59,6 +74,26 @@ WallpaperItem {
                 var data = JSON.parse(message)
                 if (data.privacy_mode !== undefined) {
                     root.privacyMode = Boolean(data.privacy_mode)
+                }
+                if (data.title !== undefined) {
+                    root.trackTitle = root.privacyMode ? "" : String(data.title || "")
+                }
+                if (data.artist !== undefined) {
+                    root.trackArtist = root.privacyMode ? "" : String(data.artist || "")
+                }
+                if (data.art_url !== undefined) {
+                    root.explicitArtUrl = root.privacyMode ? "" : String(data.art_url || "")
+                } else if (data.thumbnail !== undefined) {
+                    root.explicitArtUrl = root.privacyMode ? "" : String(data.thumbnail || "")
+                }
+                if (Array.isArray(data.queue) && data.active_index !== undefined) {
+                    var idx = Number(data.active_index)
+                    if (idx >= 0 && idx < data.queue.length && data.queue[idx]) {
+                        root.trackId = root.privacyMode ? "" : String(data.queue[idx].id || "")
+                    }
+                }
+                if (data.duration_ms !== undefined) {
+                    root.trackDuration = Number(data.duration_ms) / 1000.0
                 }
                 var linesChanged = false
                 if (data.lines !== undefined) {
@@ -221,26 +256,615 @@ WallpaperItem {
         }
     }
 
+    // Main Background Container with Ambient Color-Sampled Frosted Pillarbox
     Rectangle {
         id: bgContainer
         anchors.fill: parent
-        color: root.privacyMode || root.wallpaperState === "PRIVACY" ? "#090d16" : "#ffffff"
+        color: "#0e121c"
 
+        readonly property bool isPrivacy: root.privacyMode || root.wallpaperState === "PRIVACY"
+        readonly property string imgSource: (isPrivacy || runtimeSettings.wallpaperImage === "") ? "" : ("file://" + runtimeSettings.wallpaperImage)
+        // Automatically trim baked-in white margins if 'white border' image is selected
+        readonly property bool hasBakedBorders: runtimeSettings.wallpaperImage.toLowerCase().indexOf("white border") !== -1
+
+        // 1. Blurred ambient backdrop sampled directly from your center photo
+        Image {
+            id: ambientSource
+            anchors.fill: parent
+            source: bgContainer.imgSource
+            fillMode: Image.PreserveAspectCrop
+            sourceClipRect: (bgContainer.hasBakedBorders && implicitWidth > 0)
+                ? Qt.rect(implicitWidth * 0.086, 0, implicitWidth * 0.828, implicitHeight)
+                : Qt.rect(0, 0, 0, 0)
+            visible: false
+        }
+
+        MultiEffect {
+            anchors.fill: parent
+            source: ambientSource
+            visible: !bgContainer.isPrivacy && ambientSource.status === Image.Ready
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 64
+            autoPaddingEnabled: false
+            saturation: -0.22
+            brightness: -0.14
+        }
+
+        // Subtle nocturnal indigo/taupe atmospheric wash over the side pillarboxes
+        Rectangle {
+            anchors.fill: parent
+            visible: !bgContainer.isPrivacy
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0.00; color: "#55182238" }
+                GradientStop { position: 0.12; color: "#22182238" }
+                GradientStop { position: 0.88; color: "#189C857A" }
+                GradientStop { position: 1.00; color: "#389C857A" }
+            }
+        }
+
+        // 2. Sharp, uncropped central bedroom photo
         Image {
             id: wallpaperImage
-            anchors.fill: parent
-            source: (root.privacyMode || root.wallpaperState === "PRIVACY" || runtimeSettings.wallpaperImage === "") ? "" : ("file://" + runtimeSettings.wallpaperImage)
-            fillMode: Image.PreserveAspectCrop
+            anchors.centerIn: parent
+            height: parent.height
+            width: parent.width
+            source: bgContainer.imgSource
+            fillMode: Image.PreserveAspectFit
+            sourceClipRect: (bgContainer.hasBakedBorders && implicitWidth > 0)
+                ? Qt.rect(implicitWidth * 0.086, 0, implicitWidth * 0.828, implicitHeight)
+                : Qt.rect(0, 0, 0, 0)
+            smooth: true
+            visible: !bgContainer.isPrivacy
+        }
+
+        // Crisp 1px translucent hairline borders separating center photo from frosted side panels
+        readonly property real centerLeftX: (width - wallpaperImage.paintedWidth) / 2
+        readonly property real centerRightX: centerLeftX + wallpaperImage.paintedWidth
+
+        Rectangle {
+            visible: !bgContainer.isPrivacy && wallpaperImage.paintedWidth > 0 && bgContainer.centerLeftX > 2
+            x: bgContainer.centerLeftX
+            y: 0
+            width: 1
+            height: parent.height
+            color: "#38ffffff"
         }
 
         Rectangle {
+            visible: !bgContainer.isPrivacy && wallpaperImage.paintedWidth > 0 && bgContainer.centerLeftX > 2
+            x: bgContainer.centerRightX - 1
+            y: 0
+            width: 1
+            height: parent.height
+            color: "#38ffffff"
+        }
+
+        // 3. LEFT FROSTED STRIP: Dynamic Album Art + Song/Artist + Spinning Vinyl
+        Item {
+            id: leftMusicStrip
+            visible: !bgContainer.isPrivacy && bgContainer.centerLeftX > 40
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Math.max(0, bgContainer.centerLeftX)
+            clip: true
+
+            // Top 62%: Dynamic album art with smooth gradient edge-dissolve into the glass strip
+            Item {
+                id: artStage
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: parent.height * 0.62
+
+                Image {
+                    id: trackCoverImg
+                    anchors.fill: parent
+                    source: root.resolvedArtUrl
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    smooth: true
+                    visible: false
+                }
+
+                // Fallback nocturnal gradient when offline or no cover art
+                Rectangle {
+                    anchors.fill: parent
+                    visible: trackCoverImg.status !== Image.Ready
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: "#66182238" }
+                        GradientStop { position: 0.7; color: "#332E293A" }
+                        GradientStop { position: 1.0; color: "#00182238" }
+                    }
+                }
+
+                Item {
+                    id: artFeatherMask
+                    anchors.fill: parent
+                    visible: false
+
+                    Rectangle {
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            GradientStop { position: 0.00; color: "#E6FFFFFF" }
+                            GradientStop { position: 0.52; color: "#CCFFFFFF" }
+                            GradientStop { position: 0.84; color: "#38FFFFFF" }
+                            GradientStop { position: 1.00; color: "#00FFFFFF" }
+                        }
+                    }
+                }
+
+                MultiEffect {
+                    anchors.fill: trackCoverImg
+                    source: trackCoverImg
+                    visible: trackCoverImg.status === Image.Ready
+                    maskEnabled: true
+                    maskSource: artFeatherMask
+                    saturation: -0.28
+                    brightness: -0.06
+                }
+            }
+
+            // Middle-Lower: Live Song Title, Artist Name & Thin Amber Progress Line
+            Column {
+                id: trackMetaCol
+                anchors.bottom: vinylDisc.top
+                anchors.bottomMargin: 20
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: 5
+
+                Text {
+                    width: parent.width
+                    text: (root.trackTitle !== "" ? root.trackTitle : "NO TRACK PLAYING").toUpperCase()
+                    color: "#F0ECF2"
+                    font.family: root.fontFamily
+                    font.pixelSize: 12
+                    font.weight: Font.Bold
+                    font.letterSpacing: 0.9
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    width: parent.width
+                    text: (root.trackArtist !== "" ? root.trackArtist : "LYRICWALL").toUpperCase()
+                    color: "#B4ABB5"
+                    font.family: root.fontFamily
+                    font.pixelSize: 9
+                    font.weight: Font.Medium
+                    font.letterSpacing: 1.3
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                }
+
+                Rectangle {
+                    width: parent.width * 0.84
+                    height: 2
+                    radius: 1
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    color: "#33FFFFFF"
+
+                    readonly property real pct: root.trackDuration > 0 ? Math.max(0, Math.min(1, root.playbackTime / root.trackDuration)) : 0.0
+
+                    Rectangle {
+                        width: parent.width * parent.pct
+                        height: parent.height
+                        radius: 1
+                        color: "#D9B08C"
+                    }
+                }
+            }
+
+            // Bottom Anchor: Spinning Vinyl Record with Mini Center Cover
+            Item {
+                id: vinylDisc
+                width: Math.min(parent.width * 0.74, 128)
+                height: width
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 26
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: "#0D0F14"
+                    border.color: "#2C313D"
+                    border.width: 1.5
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 11
+                        radius: width / 2
+                        color: "transparent"
+                        border.color: "#1F242E"
+                        border.width: 1
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 22
+                        radius: width / 2
+                        color: "transparent"
+                        border.color: "#1F242E"
+                        border.width: 1
+                    }
+
+                    // Dusty-rose / album-art center label
+                    Rectangle {
+                        width: parent.width * 0.35
+                        height: width
+                        radius: width / 2
+                        anchors.centerIn: parent
+                        color: "#B68D7E"
+                        clip: true
+
+                        Image {
+                            anchors.fill: parent
+                            source: root.resolvedArtUrl
+                            fillMode: Image.PreserveAspectCrop
+                            visible: status === Image.Ready
+                            opacity: 0.88
+                        }
+
+                        Rectangle {
+                            width: 6
+                            height: 6
+                            radius: 3
+                            anchors.centerIn: parent
+                            color: "#0D0F14"
+                        }
+                    }
+                }
+
+                RotationAnimator {
+                    target: vinylDisc
+                    from: 0
+                    to: 360
+                    duration: 5200
+                    loops: Animation.Infinite
+                    running: root.isPlaying && !root.daemonPaused
+                }
+            }
+        }
+
+        // 4. RIGHT FROSTED STRIP: 4 Glassmorphic Practical Widgets
+        Item {
+            id: rightWidgetStrip
+            visible: !bgContainer.isPrivacy && bgContainer.centerLeftX > 40
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: Math.max(0, bgContainer.centerLeftX)
+
+            property real cpuPercent: 18
+            property real ramPercent: 45
+            property int pomoSeconds: 25 * 60
+            property bool pomoRunning: false
+            property date nowTime: new Date()
+
+            Timer {
+                interval: 1000
+                repeat: true
+                running: rightWidgetStrip.visible
+                onTriggered: {
+                    rightWidgetStrip.nowTime = new Date()
+                    if (rightWidgetStrip.pomoRunning && rightWidgetStrip.pomoSeconds > 0) {
+                        rightWidgetStrip.pomoSeconds -= 1
+                    }
+                }
+            }
+
+            Plasma5Support.DataSource {
+                id: sysTelemetrySource
+                engine: "executable"
+                connectedSources: rightWidgetStrip.visible ? ["awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf \"%.0f\", (t-a)/t*100}' /proc/meminfo && grep 'cpu ' /proc/stat | awk '{printf \" %.0f\", ($2+$4)*100/($2+$4+$5)}'"] : []
+                interval: 2500
+                onNewData: function(sourceName, data) {
+                    var out = String(data["stdout"] || "").trim().split(/\s+/)
+                    if (out.length >= 2) {
+                        rightWidgetStrip.ramPercent = Math.max(1, Math.min(100, Number(out[0]) || 45))
+                        rightWidgetStrip.cpuPercent = Math.max(1, Math.min(100, Number(out[1]) || 18))
+                    }
+                }
+            }
+
+            Column {
+                anchors.fill: parent
+                anchors.topMargin: 26
+                anchors.bottomMargin: 26
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
+                spacing: (height - 4 * Math.min(width, 136)) / 3
+
+                readonly property real cardSize: Math.min(width, 136)
+
+                // Card 1: Digital Clock & Date
+                Rectangle {
+                    width: parent.cardSize
+                    height: parent.cardSize
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    radius: 16
+                    color: "#28FFFFFF"
+                    border.color: "#44FFFFFF"
+                    border.width: 1
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 4
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: Qt.formatTime(rightWidgetStrip.nowTime, "hh:mm")
+                            color: "#1E1D24"
+                            font.family: root.fontFamily
+                            font.pixelSize: 28
+                            font.weight: Font.Bold
+                        }
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: Qt.formatDate(rightWidgetStrip.nowTime, "ddd MMM dd").toUpperCase()
+                            color: "#433F4A"
+                            font.family: root.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            font.letterSpacing: 1.0
+                        }
+                    }
+                }
+
+                // Card 2: Audio Spectrum & Playback State
+                Rectangle {
+                    width: parent.cardSize
+                    height: parent.cardSize
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    radius: 16
+                    color: "#28FFFFFF"
+                    border.color: "#44FFFFFF"
+                    border.width: 1
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 12
+
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            spacing: 3
+                            height: 28
+
+                            Repeater {
+                                model: [0.45, 0.85, 0.60, 1.0, 0.72, 0.92, 0.50, 0.78, 0.40]
+                                delegate: Rectangle {
+                                    required property real modelData
+                                    required property int index
+                                    width: 3
+                                    height: (root.isPlaying && !root.daemonPaused) ? (8 + 20 * modelData) : 6
+                                    radius: 1.5
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    color: "#3A3542"
+
+                                    Behavior on height {
+                                        NumberAnimation { duration: 300 + index * 45 }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Mini play/pause status pill
+                        Rectangle {
+                            width: 28
+                            height: 28
+                            radius: 14
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            color: "#4A4352"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: (root.isPlaying && !root.daemonPaused) ? "❚❚" : "▶"
+                                color: "#F5F2F6"
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        // Thin progress track
+                        Rectangle {
+                            width: parent.parent.width * 0.68
+                            height: 3
+                            radius: 1.5
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            color: "#281E1D24"
+
+                            readonly property real pct: root.trackDuration > 0 ? Math.max(0, Math.min(1, root.playbackTime / root.trackDuration)) : 0.0
+
+                            Rectangle {
+                                width: parent.width * parent.pct
+                                height: parent.height
+                                radius: 1.5
+                                color: "#8C6D62"
+                            }
+                        }
+                    }
+                }
+
+                // Card 3: Interactive 25:00 Pomodoro Focus Ring
+                Rectangle {
+                    width: parent.cardSize
+                    height: parent.cardSize
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    radius: 16
+                    color: "#28FFFFFF"
+                    border.color: "#44FFFFFF"
+                    border.width: 1
+
+                    Canvas {
+                        id: pomoCanvas
+                        anchors.fill: parent
+                        anchors.margins: 14
+                        property real ratio: rightWidgetStrip.pomoSeconds / (25 * 60)
+                        onRatioChanged: requestPaint()
+                        onPaint: {
+                            var ctx = getContext("2d")
+                            ctx.clearRect(0, 0, width, height)
+                            var cx = width / 2, cy = height / 2
+                            var r = Math.min(cx, cy) - 4
+                            ctx.lineWidth = 4
+                            ctx.strokeStyle = "rgba(30, 29, 36, 0.14)"
+                            ctx.beginPath()
+                            ctx.arc(cx, cy, r, 0, Math.PI * 2)
+                            ctx.stroke()
+
+                            ctx.strokeStyle = "#B6826C"
+                            ctx.lineCap = "round"
+                            ctx.beginPath()
+                            ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * ratio))
+                            ctx.stroke()
+                        }
+                    }
+
+                    Column {
+                        anchors.centerIn: parent
+                        spacing: 1
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            readonly property int mins: Math.floor(rightWidgetStrip.pomoSeconds / 60)
+                            readonly property int secs: rightWidgetStrip.pomoSeconds % 60
+                            text: (mins < 10 ? "0" : "") + mins + ":" + (secs < 10 ? "0" : "") + secs
+                            color: "#1E1D24"
+                            font.family: root.fontFamily
+                            font.pixelSize: 17
+                            font.weight: Font.Bold
+                        }
+
+                        Text {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            text: rightWidgetStrip.pomoRunning ? "ACTIVE" : "FOCUS"
+                            color: "#4B4652"
+                            font.family: root.fontFamily
+                            font.pixelSize: 8
+                            font.letterSpacing: 1.1
+                        }
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        onClicked: rightWidgetStrip.pomoRunning = !rightWidgetStrip.pomoRunning
+                        onDoubleClicked: {
+                            rightWidgetStrip.pomoRunning = false
+                            rightWidgetStrip.pomoSeconds = 25 * 60
+                        }
+                    }
+                }
+
+                // Card 4: CPU & RAM Telemetry Gauges
+                Rectangle {
+                    width: parent.cardSize
+                    height: parent.cardSize
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    radius: 16
+                    color: "#28FFFFFF"
+                    border.color: "#44FFFFFF"
+                    border.width: 1
+
+                    Row {
+                        anchors.centerIn: parent
+                        spacing: 10
+
+                        // CPU Gauge
+                        Column {
+                            spacing: 6
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "CPU"
+                                color: "#3A3542"
+                                font.family: root.fontFamily
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                            }
+                            Item {
+                                width: 44
+                                height: 44
+                                Canvas {
+                                    anchors.fill: parent
+                                    property real val: rightWidgetStrip.cpuPercent / 100.0
+                                    onValChanged: requestPaint()
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        var cx = width / 2, cy = height / 2, r = 18
+                                        ctx.lineWidth = 3.5
+                                        ctx.strokeStyle = "rgba(30, 29, 36, 0.15)"
+                                        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke()
+                                        ctx.strokeStyle = "#8C6D62"
+                                        ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * val); ctx.stroke()
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: rightWidgetStrip.cpuPercent + "%"
+                                    color: "#1E1D24"
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 10
+                                    font.weight: Font.Bold
+                                }
+                            }
+                        }
+
+                        // RAM Gauge
+                        Column {
+                            spacing: 6
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: "RAM"
+                                color: "#3A3542"
+                                font.family: root.fontFamily
+                                font.pixelSize: 9
+                                font.weight: Font.Bold
+                            }
+                            Item {
+                                width: 44
+                                height: 44
+                                Canvas {
+                                    anchors.fill: parent
+                                    property real val: rightWidgetStrip.ramPercent / 100.0
+                                    onValChanged: requestPaint()
+                                    onPaint: {
+                                        var ctx = getContext("2d")
+                                        ctx.clearRect(0, 0, width, height)
+                                        var cx = width / 2, cy = height / 2, r = 18
+                                        ctx.lineWidth = 3.5
+                                        ctx.strokeStyle = "rgba(30, 29, 36, 0.15)"
+                                        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke()
+                                        ctx.strokeStyle = "#6F5B6E"
+                                        ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * val); ctx.stroke()
+                                    }
+                                }
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: rightWidgetStrip.ramPercent + "%"
+                                    color: "#1E1D24"
+                                    font.family: root.fontFamily
+                                    font.pixelSize: 10
+                                    font.weight: Font.Bold
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Privacy dim overlay
+        Rectangle {
             anchors.fill: parent
-            color: "#000000"
-            opacity: root.privacyMode || root.wallpaperState === "PRIVACY" ? 0.95 : 0.0
+            color: "#090d16"
+            opacity: bgContainer.isPrivacy ? 0.96 : 0.0
         }
     }
-
-
 
     Item {
         id: lyricColumnContainer
@@ -379,7 +1003,6 @@ WallpaperItem {
                 var rItem = lineRepeater.itemAt(j) as LyricLineText
                 if (!rItem) continue
 
-                // Keep each lyric line bound to its moving slot during transition so it physically glides upward
                 var src = L0[j]
                 var targetSlot = j - delta
                 var dstY = src.y
