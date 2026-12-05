@@ -7,7 +7,7 @@ import QtQuick
 import QtQuick.Effects
 import QtCore
 import org.kde.plasma.plasmoid
-import org.kde.plasma.plasma5support as Plasma5Support
+import org.kde.ksysguard.sensors as Sensors
 import QtWebSockets
 
 WallpaperItem {
@@ -45,6 +45,10 @@ WallpaperItem {
     property real trackDuration: 0.0
     property int trackGen: -1
 
+    // Sync & priority timestamps to prevent duplicate commands when clicking taskbar + wallpaper together
+    property double lastCommandEpoch: 0
+    property double lastRemoteStateEpoch: 0
+
     // Active track metadata for Left Kinetic Music Strip
     property string trackTitle: ""
     property string trackArtist: ""
@@ -58,12 +62,48 @@ WallpaperItem {
         return s !== "" ? s : String(raw).trim()
     }
 
+    function sendPlayerAction(action) {
+        var now = Date.now()
+        // Priority & debounce guard: ignore duplicate trigger within 450ms
+        if (now - root.lastCommandEpoch < 450) return
+        if (action === "toggle" && (now - root.lastRemoteStateEpoch < 450)) return
+        root.lastCommandEpoch = now
+
+        var endpoint = action
+        if (action === "toggle") {
+            endpoint = (root.isPlaying && !root.daemonPaused) ? "pause" : "resume"
+        }
+
+        // Immediate optimistic state update for crisp response; WebSocket snapshot confirms truth
+        if (endpoint === "pause") {
+            root.daemonPaused = true
+        } else if (endpoint === "resume") {
+            root.isPlaying = true
+            root.daemonPaused = false
+        }
+
+        var xhr = new XMLHttpRequest()
+        var port = root.wsPort > 0 ? root.wsPort : 8765
+        xhr.open("POST", "http://127.0.0.1:" + port + "/v1/player/" + endpoint)
+        if (root.wsToken !== "") {
+            xhr.setRequestHeader("Authorization", "Bearer " + root.wsToken)
+            xhr.setRequestHeader("X-LyricWall-Token", root.wsToken)
+        }
+        xhr.send()
+    }
+
     Settings {
         id: runtimeSettings
         location: StandardPaths.writableLocation(StandardPaths.RuntimeLocation) + "/lyricwall/runtime.ini"
         property string token: ""
         property int wsPort: 8765
         property string wallpaperImage: "/home/anubhav/Pictures/Camera/white border.png"
+    }
+
+    Settings {
+        id: noteStorage
+        category: "LyricWallStickyNote"
+        property string noteText: ""
     }
 
     WebSocket {
@@ -73,6 +113,9 @@ WallpaperItem {
         onTextMessageReceived: function(message) {
             try {
                 var data = JSON.parse(message)
+                var prevPlay = root.isPlaying
+                var prevPause = root.daemonPaused
+
                 if (data.privacy_mode !== undefined) {
                     root.privacyMode = Boolean(data.privacy_mode)
                 }
@@ -118,6 +161,9 @@ WallpaperItem {
                 }
                 if (data.paused !== undefined) {
                     root.daemonPaused = Boolean(data.paused)
+                }
+                if (prevPlay !== root.isPlaying || prevPause !== root.daemonPaused) {
+                    root.lastRemoteStateEpoch = Date.now()
                 }
                 if (data.lyric_mode !== undefined) {
                     root.lyricMode = data.lyric_mode
@@ -264,7 +310,6 @@ WallpaperItem {
             return "file://" + runtimeSettings.wallpaperImage
         }
         readonly property real bottomSafeMargin: 62
-        // Original sleek narrow side-panel ratio (~7.6% left & right, ~84.8% center photo)
         readonly property real sideStripWidth: Math.round(width * 0.076)
         readonly property real centerWidth: width - (sideStripWidth * 2)
 
@@ -369,7 +414,6 @@ WallpaperItem {
                 NumberAnimation { from: 1.0; to: 0.0; duration: 2200; easing.type: Easing.InOutSine }
             }
 
-            // Soft breathing nocturnal amber/indigo aura behind the big typography
             Rectangle {
                 width: parent.width * 1.5
                 height: parent.height * 0.54
@@ -385,7 +429,6 @@ WallpaperItem {
                 }
             }
 
-            // Upper-Middle Editorial Display Stage: Giant Kinetic Vertical Song Title & Artist
             Item {
                 id: editorialTypographyStage
                 anchors.top: parent.top
@@ -395,7 +438,6 @@ WallpaperItem {
                 anchors.left: parent.left
                 anchors.right: parent.right
 
-                // Subtle vertical hairline accent rule on the left edge
                 Rectangle {
                     width: 2
                     height: parent.height * (0.25 + 0.55 * leftMusicStrip.entranceProgress)
@@ -406,7 +448,6 @@ WallpaperItem {
                     color: "#66D9B08C"
                 }
 
-                // Giant rotated song title spanning vertically in bold modern typography
                 Item {
                     id: verticalTitleWrapper
                     width: editorialTypographyStage.height
@@ -437,7 +478,6 @@ WallpaperItem {
                     }
                 }
 
-                // Rotated Artist Name running cleanly parallel beside the title
                 Item {
                     id: verticalArtistWrapper
                     width: editorialTypographyStage.height * 0.88
@@ -467,7 +507,6 @@ WallpaperItem {
                 }
             }
 
-            // Minimalist Progress Bar & Live Timestamp above Vinyl
             Column {
                 id: progressBlock
                 anchors.bottom: vinylDisc.top
@@ -525,7 +564,6 @@ WallpaperItem {
                 }
             }
 
-            // Subtle breathing acoustic ring around the vinyl platter
             Rectangle {
                 anchors.centerIn: vinylDisc
                 width: vinylDisc.width + 8 + (5 * leftMusicStrip.ambientPulse)
@@ -537,7 +575,6 @@ WallpaperItem {
                 opacity: (root.isPlaying && !root.daemonPaused) ? (0.28 * (1.0 - leftMusicStrip.ambientPulse)) : 0.0
             }
 
-            // Bottom Anchor (Cleared above taskbar): Clean Spinning Vinyl Record
             Item {
                 id: vinylDisc
                 width: Math.min(parent.width * 0.74, 104)
@@ -578,7 +615,6 @@ WallpaperItem {
                         border.width: 1
                     }
 
-                    // Specular sheen marker so spin speed is visible
                     Rectangle {
                         width: 3.5
                         height: 3.5
@@ -588,7 +624,6 @@ WallpaperItem {
                         color: "#55D9B08C"
                     }
 
-                    // Clean solid dusty-rose / warm-amber center label
                     Rectangle {
                         width: parent.width * 0.35
                         height: width
@@ -619,7 +654,7 @@ WallpaperItem {
             }
         }
 
-        // 4. RIGHT FROSTED STRIP: 4 Glassmorphic Practical Widgets (Cleared above taskbar)
+        // 4. RIGHT FROSTED STRIP: 4 Interactive Glassmorphic Widgets
         Item {
             id: rightWidgetStrip
             visible: !bgContainer.isPrivacy
@@ -628,34 +663,34 @@ WallpaperItem {
             anchors.bottom: parent.bottom
             width: bgContainer.sideStripWidth
 
-            property real cpuPercent: 18
-            property real ramPercent: 45
             property int pomoSeconds: 25 * 60
             property bool pomoRunning: false
-            property date nowTime: new Date()
+
+            // Native KDE Plasma 6 KSystemStats sensors (CPU & RAM only, zero shell overhead)
+            Sensors.Sensor {
+                id: cpuSensor
+                sensorId: "cpu/all/usage"
+                updateRateLimit: 1500
+            }
+
+            Sensors.Sensor {
+                id: ramSensor
+                sensorId: "memory/physical/usedPercent"
+                updateRateLimit: 1500
+            }
+
+            readonly property int cpuPct: Math.max(0, Math.min(100, Math.round(Number(cpuSensor.value) || 0)))
+            readonly property int ramPct: Math.max(0, Math.min(100, Math.round(Number(ramSensor.value) || 0)))
 
             Timer {
                 interval: 1000
                 repeat: true
-                running: rightWidgetStrip.visible
+                running: rightWidgetStrip.visible && rightWidgetStrip.pomoRunning
                 onTriggered: {
-                    rightWidgetStrip.nowTime = new Date()
-                    if (rightWidgetStrip.pomoRunning && rightWidgetStrip.pomoSeconds > 0) {
+                    if (rightWidgetStrip.pomoSeconds > 0) {
                         rightWidgetStrip.pomoSeconds -= 1
-                    }
-                }
-            }
-
-            Plasma5Support.DataSource {
-                id: sysTelemetrySource
-                engine: "executable"
-                connectedSources: rightWidgetStrip.visible ? ["awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf \"%.0f\", (t-a)/t*100}' /proc/meminfo && grep 'cpu ' /proc/stat | awk '{printf \" %.0f\", ($2+$4)*100/($2+$4+$5)}'"] : []
-                interval: 2500
-                onNewData: function(sourceName, data) {
-                    var out = String(data["stdout"] || "").trim().split(/\s+/)
-                    if (out.length >= 2) {
-                        rightWidgetStrip.ramPercent = Math.max(1, Math.min(100, Number(out[0]) || 45))
-                        rightWidgetStrip.cpuPercent = Math.max(1, Math.min(100, Number(out[1]) || 18))
+                    } else {
+                        rightWidgetStrip.pomoRunning = false
                     }
                 }
             }
@@ -670,59 +705,127 @@ WallpaperItem {
 
                 readonly property real cardSize: Math.min(width, 114)
 
-                // Card 1: Digital Clock & Date
+                // Card 1: Quick Sticky Notes (Replaces Time Widget)
                 Rectangle {
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
                     radius: 14
-                    color: "#28FFFFFF"
-                    border.color: "#44FFFFFF"
+                    color: noteEdit.activeFocus ? "#48FFFFFF" : "#30FFFFFF"
+                    border.color: noteEdit.activeFocus ? "#B6826C" : "#4AFFFFFF"
                     border.width: 1
+                    clip: true
 
-                    Column {
-                        anchors.centerIn: parent
-                        spacing: 3
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: Qt.formatTime(rightWidgetStrip.nowTime, "hh:mm")
-                            color: "#1E1D24"
-                            font.family: root.fontFamily
-                            font.pixelSize: 24
-                            font.weight: Font.Bold
-                        }
+                    Item {
+                        id: noteTopBar
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.topMargin: 7
+                        anchors.leftMargin: 9
+                        anchors.rightMargin: 7
+                        height: 13
 
                         Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: Qt.formatDate(rightWidgetStrip.nowTime, "ddd MMM dd").toUpperCase()
-                            color: "#433F4A"
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "NOTES"
+                            color: "#3A3542"
                             font.family: root.fontFamily
                             font.pixelSize: 8
-                            font.weight: Font.Medium
-                            font.letterSpacing: 0.9
+                            font.weight: Font.Bold
+                            font.letterSpacing: 1.0
+                        }
+
+                        Rectangle {
+                            visible: noteEdit.text.length > 0
+                            width: 13
+                            height: 13
+                            radius: 6.5
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: clearNoteMouse.containsMouse ? "#451E1D24" : "#221E1D24"
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: "×"
+                                color: "#1E1D24"
+                                font.pixelSize: 9
+                                font.bold: true
+                            }
+
+                            MouseArea {
+                                id: clearNoteMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    noteEdit.text = ""
+                                    noteStorage.noteText = ""
+                                }
+                            }
+                        }
+                    }
+
+                    TextEdit {
+                        id: noteEdit
+                        anchors.top: noteTopBar.bottom
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.topMargin: 4
+                        anchors.bottomMargin: 7
+                        anchors.leftMargin: 9
+                        anchors.rightMargin: 9
+                        text: noteStorage.noteText
+                        color: "#1E1D24"
+                        font.family: root.fontFamily
+                        font.pixelSize: 9
+                        wrapMode: TextEdit.Wrap
+                        selectByMouse: true
+                        clip: true
+                        onTextChanged: noteStorage.noteText = text
+                    }
+
+                    Text {
+                        anchors.fill: noteEdit
+                        visible: noteEdit.text.length === 0 && !noteEdit.activeFocus
+                        text: "Click to type\nquick note..."
+                        color: "#661E1D24"
+                        font.family: root.fontFamily
+                        font.pixelSize: 9
+                        wrapMode: Text.Wrap
+                    }
+
+                    MouseArea {
+                        anchors.fill: noteEdit
+                        cursorShape: Qt.IBeamCursor
+                        onClicked: function(mouse) {
+                            noteEdit.forceActiveFocus()
+                            noteEdit.cursorPosition = noteEdit.positionAt(mouse.x, mouse.y)
                         }
                     }
                 }
 
-                // Card 2: Audio Spectrum & Playback State
+                // Card 2: Synced Music Controller (Prev | Play/Pause | Next) + Live Spectrum
                 Rectangle {
+                    id: musicCard
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
                     radius: 14
-                    color: "#28FFFFFF"
-                    border.color: "#44FFFFFF"
+                    color: "#30FFFFFF"
+                    border.color: "#4AFFFFFF"
                     border.width: 1
 
                     Column {
                         anchors.centerIn: parent
-                        spacing: 9
+                        spacing: 8
 
                         Row {
                             anchors.horizontalCenter: parent.horizontalCenter
                             spacing: 2.5
-                            height: 22
+                            height: 20
 
                             Repeater {
                                 model: [0.45, 0.85, 0.60, 1.0, 0.72, 0.92, 0.50, 0.78, 0.40]
@@ -730,35 +833,95 @@ WallpaperItem {
                                     required property real modelData
                                     required property int index
                                     width: 2.5
-                                    height: (root.isPlaying && !root.daemonPaused) ? (7 + 15 * modelData) : 5
+                                    height: (root.isPlaying && !root.daemonPaused)
+                                        ? (6 + 14 * Math.abs(Math.sin((root.playbackTime * 3.4) + index * 0.9)) * modelData)
+                                        : 5
                                     radius: 1.25
                                     anchors.verticalCenter: parent.verticalCenter
                                     color: "#3A3542"
 
-                                    Behavior on height {
-                                        NumberAnimation { duration: 300 + index * 45 }
-                                    }
+                                    Behavior on height { NumberAnimation { duration: 160 } }
+                                }
+                            }
+                        }
+
+                        // Previous | Play/Pause | Next Transport Row
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            spacing: 5
+
+                            Rectangle {
+                                width: 20
+                                height: 20
+                                radius: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: prevBtnMouse.containsMouse ? "#451E1D24" : "#221E1D24"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "⏮"
+                                    color: "#1E1D24"
+                                    font.pixelSize: 8
+                                }
+
+                                MouseArea {
+                                    id: prevBtnMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.sendPlayerAction("prev")
+                                }
+                            }
+
+                            Rectangle {
+                                width: 26
+                                height: 26
+                                radius: 13
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: playBtnMouse.containsMouse ? "#322D38" : "#4A4352"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: (root.isPlaying && !root.daemonPaused) ? "❚❚" : "▶"
+                                    color: "#F5F2F6"
+                                    font.pixelSize: 8
+                                }
+
+                                MouseArea {
+                                    id: playBtnMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.sendPlayerAction("toggle")
+                                }
+                            }
+
+                            Rectangle {
+                                width: 20
+                                height: 20
+                                radius: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: nextBtnMouse.containsMouse ? "#451E1D24" : "#221E1D24"
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "⏭"
+                                    color: "#1E1D24"
+                                    font.pixelSize: 8
+                                }
+
+                                MouseArea {
+                                    id: nextBtnMouse
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.sendPlayerAction("next")
                                 }
                             }
                         }
 
                         Rectangle {
-                            width: 22
-                            height: 22
-                            radius: 11
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            color: "#4A4352"
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: (root.isPlaying && !root.daemonPaused) ? "❚❚" : "▶"
-                                color: "#F5F2F6"
-                                font.pixelSize: 8
-                            }
-                        }
-
-                        Rectangle {
-                            width: parent.parent.width * 0.68
+                            width: musicCard.width * 0.72
                             height: 2.5
                             radius: 1.25
                             anchors.horizontalCenter: parent.horizontalCenter
@@ -776,14 +939,14 @@ WallpaperItem {
                     }
                 }
 
-                // Card 3: Interactive 25:00 Pomodoro Focus Ring
+                // Card 3: Interactive Focus Timer (Click = Start/Pause, Double-Click = Reset, Wheel = +/- 5m)
                 Rectangle {
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
                     radius: 14
-                    color: "#28FFFFFF"
-                    border.color: "#44FFFFFF"
+                    color: pomoMouse.containsMouse ? "#42FFFFFF" : "#30FFFFFF"
+                    border.color: rightWidgetStrip.pomoRunning ? "#B6826C" : "#4AFFFFFF"
                     border.width: 1
 
                     Canvas {
@@ -806,7 +969,7 @@ WallpaperItem {
                             ctx.strokeStyle = "#B6826C"
                             ctx.lineCap = "round"
                             ctx.beginPath()
-                            ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * ratio))
+                            ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * Math.min(1, ratio)))
                             ctx.stroke()
                         }
                     }
@@ -837,23 +1000,30 @@ WallpaperItem {
                     }
 
                     MouseArea {
+                        id: pomoMouse
                         anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
                         onClicked: rightWidgetStrip.pomoRunning = !rightWidgetStrip.pomoRunning
                         onDoubleClicked: {
                             rightWidgetStrip.pomoRunning = false
                             rightWidgetStrip.pomoSeconds = 25 * 60
                         }
+                        onWheel: function(wheel) {
+                            var delta = wheel.angleDelta.y > 0 ? 300 : -300
+                            rightWidgetStrip.pomoSeconds = Math.max(60, Math.min(60 * 60, rightWidgetStrip.pomoSeconds + delta))
+                        }
                     }
                 }
 
-                // Card 4: CPU & RAM Telemetry Gauges
+                // Card 4: Live Native Linux CPU & RAM Telemetry (KSystemStats, no GPU)
                 Rectangle {
                     width: parent.cardSize
                     height: parent.cardSize
                     anchors.horizontalCenter: parent.horizontalCenter
                     radius: 14
-                    color: "#28FFFFFF"
-                    border.color: "#44FFFFFF"
+                    color: "#30FFFFFF"
+                    border.color: "#4AFFFFFF"
                     border.width: 1
 
                     Row {
@@ -875,7 +1045,7 @@ WallpaperItem {
                                 height: 36
                                 Canvas {
                                     anchors.fill: parent
-                                    property real val: rightWidgetStrip.cpuPercent / 100.0
+                                    property real val: rightWidgetStrip.cpuPct / 100.0
                                     onValChanged: requestPaint()
                                     onPaint: {
                                         var ctx = getContext("2d")
@@ -890,7 +1060,7 @@ WallpaperItem {
                                 }
                                 Text {
                                     anchors.centerIn: parent
-                                    text: rightWidgetStrip.cpuPercent + "%"
+                                    text: rightWidgetStrip.cpuPct + "%"
                                     color: "#1E1D24"
                                     font.family: root.fontFamily
                                     font.pixelSize: 8
@@ -914,7 +1084,7 @@ WallpaperItem {
                                 height: 36
                                 Canvas {
                                     anchors.fill: parent
-                                    property real val: rightWidgetStrip.ramPercent / 100.0
+                                    property real val: rightWidgetStrip.ramPct / 100.0
                                     onValChanged: requestPaint()
                                     onPaint: {
                                         var ctx = getContext("2d")
@@ -929,7 +1099,7 @@ WallpaperItem {
                                 }
                                 Text {
                                     anchors.centerIn: parent
-                                    text: rightWidgetStrip.ramPercent + "%"
+                                    text: rightWidgetStrip.ramPct + "%"
                                     color: "#1E1D24"
                                     font.family: root.fontFamily
                                     font.pixelSize: 8
