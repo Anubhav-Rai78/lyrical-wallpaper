@@ -388,18 +388,28 @@ else
     fi
 fi
 
+has_kpackagetool6() {
+    if command -v kpackagetool6 >/dev/null 2>&1; then
+        return 0
+    fi
+    echo "[info] kpackagetool6 not found; skipping KPackage registration."
+    return 1
+}
+
 # 4. Wallpaper component
 if has_component "wallpaper"; then
     if [[ $DRY_RUN -eq 1 ]]; then
         echo "[dry-run] Would install Plasma/Wallpaper from $REPO_ROOT/plasma/wallpaper"
     else
         ensure_dir "$DATA_HOME/plasma/wallpapers"
-        if XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Wallpaper -s com.lyricwall.wallpaper >/dev/null 2>&1; then
-            XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Wallpaper -u "$REPO_ROOT/plasma/wallpaper"
-            record_cmd "kpackagetool6 -t Plasma/Wallpaper -u $REPO_ROOT/plasma/wallpaper"
-        else
-            XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Wallpaper -i "$REPO_ROOT/plasma/wallpaper"
-            record_cmd "kpackagetool6 -t Plasma/Wallpaper -i $REPO_ROOT/plasma/wallpaper"
+        if has_kpackagetool6; then
+            if XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Wallpaper -s com.lyricwall.wallpaper >/dev/null 2>&1; then
+                XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Wallpaper -u "$REPO_ROOT/plasma/wallpaper"
+                record_cmd "kpackagetool6 -t Plasma/Wallpaper -u $REPO_ROOT/plasma/wallpaper"
+            else
+                XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Wallpaper -i "$REPO_ROOT/plasma/wallpaper"
+                record_cmd "kpackagetool6 -t Plasma/Wallpaper -i $REPO_ROOT/plasma/wallpaper"
+            fi
         fi
         KPACKAGES+=("Plasma/Wallpaper:com.lyricwall.wallpaper")
         PATHS_CREATED+=("$DATA_HOME/plasma/wallpapers/com.lyricwall.wallpaper")
@@ -412,12 +422,14 @@ if has_component "controls"; then
         echo "[dry-run] Would install Plasma/Applet from $REPO_ROOT/plasma/controls"
     else
         ensure_dir "$DATA_HOME/plasma/plasmoids"
-        if XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Applet -s com.lyricwall.controls >/dev/null 2>&1; then
-            XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Applet -u "$REPO_ROOT/plasma/controls"
-            record_cmd "kpackagetool6 -t Plasma/Applet -u $REPO_ROOT/plasma/controls"
-        else
-            XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Applet -i "$REPO_ROOT/plasma/controls"
-            record_cmd "kpackagetool6 -t Plasma/Applet -i $REPO_ROOT/plasma/controls"
+        if has_kpackagetool6; then
+            if XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Applet -s com.lyricwall.controls >/dev/null 2>&1; then
+                XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Applet -u "$REPO_ROOT/plasma/controls"
+                record_cmd "kpackagetool6 -t Plasma/Applet -u $REPO_ROOT/plasma/controls"
+            else
+                XDG_DATA_HOME="$DATA_HOME" kpackagetool6 -t Plasma/Applet -i "$REPO_ROOT/plasma/controls"
+                record_cmd "kpackagetool6 -t Plasma/Applet -i $REPO_ROOT/plasma/controls"
+            fi
         fi
         KPACKAGES+=("Plasma/Applet:com.lyricwall.controls")
         PATHS_CREATED+=("$DATA_HOME/plasma/plasmoids/com.lyricwall.controls")
