@@ -311,6 +311,7 @@ if has_component "daemon"; then
 
         install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyricwallctl"
         install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
+        install_bin_file "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
         install -m 755 "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper-gui"
         install_bin_file "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper"
         chmod +x "$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper" "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
@@ -357,6 +358,7 @@ else
     else
         install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyricwallctl"
         install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
+        install_bin_file "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
         install -m 755 "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper-gui"
         install_bin_file "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper"
         chmod +x "$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper" "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
