@@ -58,7 +58,8 @@ class WebSocketSnapshotServer:
         self.clients: set[Any] = set()
         self._server = None
         self._task = None
-        self.http_api = LocalHttpApiServer(player, self.token)
+        self.image_rev = int(time.time())
+        self.http_api = LocalHttpApiServer(player, self.token, server_ref=self)
         self._track_gen = 1
         self._last_state_sig: tuple[Any, ...] | None = None
         self._last_heartbeat_mono = 0.0
@@ -122,6 +123,7 @@ class WebSocketSnapshotServer:
             "paused": paused,
             "mode": lyric_mode,
             "lyric_mode": lyric_mode,
+            "image_rev": self.image_rev,
             "error": getattr(self.player, "last_error", ""),
         }
 
@@ -334,7 +336,7 @@ class WebSocketSnapshotServer:
         wp_img = load_config().get("wallpaper_image_path", "/home/anubhav/Pictures/Camera/white border.png")
         self._write_secure_file(
             runtime_dir / "runtime.ini",
-            f"[General]\ntoken={self.token}\nwsPort={self.port}\nhttpPort={http_port}\nwallpaperImage={wp_img}\n",
+            f"[General]\ntoken={self.token}\nwsPort={self.port}\nhttpPort={http_port}\nwallpaperImage={wp_img}\nimageRev={self.image_rev}\n",
         )
         self._task = asyncio.create_task(self.broadcast_loop())
 

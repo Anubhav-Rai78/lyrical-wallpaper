@@ -1,5 +1,5 @@
 /*
-- LyricWall Controls Applet
+- LyricalWallpaper Controls Applet
 - License: GPL-3.0-or-later
  */
 import QtQuick
@@ -42,7 +42,7 @@ PlasmoidItem {
     property var liveLines: []
     property int reconnectInterval: 1000
 
-    toolTipMainText: root.privacyMode ? "LyricWall (Privacy Mode)" : (root.mediaTitle !== "" ? root.mediaTitle : "LyricWall")
+    toolTipMainText: root.privacyMode ? "LyricalWallpaper (Privacy Mode)" : (root.mediaTitle !== "" ? root.mediaTitle : "LyricalWallpaper")
     toolTipSubText: root.wsConnected ? (root.isPlaying ? "Playing" : "Paused / Ready") : "Daemon Offline"
 
     WebSocket {
@@ -63,7 +63,13 @@ PlasmoidItem {
                 if (data.playing !== undefined) root.isPlaying = Boolean(data.playing)
                 else if (st.state !== undefined) root.isPlaying = (st.state === "playing")
                 if (data.paused !== undefined) root.daemonPaused = Boolean(data.paused)
-                if (data.privacy_mode !== undefined) root.privacyMode = Boolean(data.privacy_mode)
+                if (data.privacy_mode !== undefined) {
+                    var prevPriv = root.privacyMode
+                    root.privacyMode = Boolean(data.privacy_mode)
+                    if (prevPriv && !root.privacyMode && data.position_ms !== undefined) {
+                        root.timePos = data.position_ms / 1000.0
+                    }
+                }
                 if (data.script_mode !== undefined) root.scriptMode = data.script_mode
                 if (data.audio_enabled !== undefined) root.audioEnabled = Boolean(data.audio_enabled)
                 if (data.lyric_mode !== undefined) root.lyricMode = data.lyric_mode

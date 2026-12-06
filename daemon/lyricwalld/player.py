@@ -34,6 +34,7 @@ class MPVPlayer:
         self.paused = False
         self.current_lines: list[dict[str, Any]] = []
         self.last_error = ""
+        self.consecutive_track_failures = 0
         self._last_tick_time = time.time()
         self._mono_anchor = time.monotonic()
         self._pos_anchor_ms = 0.0
@@ -460,12 +461,29 @@ class MPVPlayer:
                 if prv_idx != nxt_idx:
                     threading.Thread(target=self._prepare_neighbor_slot, args=(prv_idx, gen), daemon=True).start()
 
+        if self.consecutive_track_failures >= 3:
+            self.playing = False
+            self.paused = True
+            self.last_error = "Circuit breaker tripped: 3 consecutive track loading/playback failures."
+            return False
+
         if self.audio_enabled:
             if not self.is_running():
                 self.start_daemon()
             url = self._track_watch_url(track)
+            ok_load = False
             if url:
-                self.load_url(url)
+                ok_load = self.load_url(url)
+            if url and not ok_load:
+                self.consecutive_track_failures += 1
+            else:
+                self.consecutive_track_failures = 0
+
+            if self.consecutive_track_failures >= 3:
+                self.playing = False
+                self.paused = True
+                self.last_error = "Circuit breaker tripped: 3 consecutive track loading/playback failures."
+                return False
         return True
 
     def next_track(self) -> bool:
@@ -516,11 +534,17 @@ class MPVPlayer:
         }
 
     def set_privacy(self, active: bool) -> bool:
+        prev = self.privacy_mode
         self.privacy_mode = bool(active)
+        if prev and not self.privacy_mode:
+            self._sync_mono_anchor(self.position_ms)
         return True
 
     def toggle_privacy(self) -> bool:
+        prev = self.privacy_mode
         self.privacy_mode = not self.privacy_mode
+        if prev and not self.privacy_mode:
+            self._sync_mono_anchor(self.position_ms)
         return self.privacy_mode
 
     def set_script_mode(self, mode: str) -> str:

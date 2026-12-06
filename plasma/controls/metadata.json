@@ -3,15 +3,15 @@
     "KPlugin": {
         "Authors": [
             {
-                "Name": "LyricWall Contributors"
+                "Name": "LyricalWallpaper Contributors"
             }
         ],
         "Category": "Multimedia",
-        "Description": "Transparent playback and lyric-seek controls for LyricWall",
+        "Description": "Transparent playback and lyric-seek controls for LyricalWallpaper",
         "Icon": "media-playback-start",
         "Id": "com.lyricwall.controls",
         "License": "GPL-3.0-or-later",
-        "Name": "LyricWall Controls",
+        "Name": "LyricalWallpaper Controls",
         "Version": "0.1.0"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

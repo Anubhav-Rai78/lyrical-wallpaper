@@ -6,11 +6,11 @@
             }
         ],
         "Category": "System Information",
-        "Description": "Interactive Glassmorphic Sticky Notes, Synced Music Controls, Focus Timer, and CPU/RAM Dock",
+        "Description": "Interactive Glassmorphic Sticky Notes, Synced Music Controls, Focus Timer, and CPU/RAM Dock for LyricalWallpaper",
         "Icon": "preferences-desktop-plasma",
         "Id": "com.lyricwall.dock",
         "License": "GPL-3.0-or-later",
-        "Name": "LyricWall Glass Dock",
+        "Name": "LyricalWallpaper Glass Dock",
         "Version": "1.2"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

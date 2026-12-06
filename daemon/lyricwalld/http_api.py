@@ -4,14 +4,16 @@ import asyncio
 import json
 import os
 from typing import Any
-from lyricwalld.config import get_runtime_dir
+from urllib.parse import unquote, urlparse
+from lyricwalld.config import get_runtime_dir, get_cache_dir
 
 class LocalHttpApiServer:
-    def __init__(self, player: Any, token: str, host: str = "127.0.0.1", port: int = 0) -> None:
+    def __init__(self, player: Any, token: str, host: str = "127.0.0.1", port: int = 0, server_ref: Any | None = None) -> None:
         self.player = player
         self.token = token
         self.host = host
         self.port = port
+        self.server_ref = server_ref
         self._server = None
         self.ssevents: set[Any] = set()
 
@@ -168,6 +170,56 @@ class LocalHttpApiServer:
                 else:
                     self.player.set_script_mode(mode)
             return {"success": True, "script_mode": self.player.script_mode}, 200, False
+
+        elif path == "/v1/wallpaper/image" and method == "POST":
+            raw_path = data.get("path")
+            parsed = urlparse(str(raw_path or ""))
+            img_path = unquote(parsed.path if parsed.scheme == "file" else str(raw_path or ""))
+            if img_path and os.path.exists(img_path):
+                try:
+                    from PIL import Image
+                    with Image.open(img_path) as im:
+                        im.verify()
+                    with Image.open(img_path) as im:
+                        cache_dir = get_cache_dir()
+                        cache_dir.mkdir(parents=True, exist_ok=True)
+                        dest = cache_dir / "center_clean.png"
+                        tmp_dest = dest.with_suffix(".tmp")
+                        im.save(tmp_dest, format="PNG")
+                        os.replace(tmp_dest, dest)
+                    if self.server_ref:
+                        self.server_ref.image_rev += 1
+                        asyncio.create_task(self.server_ref.broadcast_now())
+                    rev = getattr(self.server_ref, "image_rev", 1) if self.server_ref else 1
+                    return {"success": True, "path": str(dest), "image_rev": rev}, 200, False
+                except Exception as exc:
+                    return {"error": f"Invalid image file: {exc}"}, 400, False
+            return {"error": "Invalid path"}, 400, False
+
+        elif path == "/v1/wallpaper/privacy-image" and method == "POST":
+            raw_path = data.get("path")
+            parsed = urlparse(str(raw_path or ""))
+            img_path = unquote(parsed.path if parsed.scheme == "file" else str(raw_path or ""))
+            if img_path and os.path.exists(img_path):
+                try:
+                    from PIL import Image
+                    with Image.open(img_path) as im:
+                        im.verify()
+                    with Image.open(img_path) as im:
+                        cache_dir = get_cache_dir()
+                        cache_dir.mkdir(parents=True, exist_ok=True)
+                        dest = cache_dir / "privacy_gate.jpg"
+                        tmp_dest = dest.with_suffix(".tmp")
+                        im.save(tmp_dest, format="JPEG")
+                        os.replace(tmp_dest, dest)
+                    if self.server_ref:
+                        self.server_ref.image_rev += 1
+                        asyncio.create_task(self.server_ref.broadcast_now())
+                    rev = getattr(self.server_ref, "image_rev", 1) if self.server_ref else 1
+                    return {"success": True, "path": str(dest), "image_rev": rev}, 200, False
+                except Exception as exc:
+                    return {"error": f"Invalid image file: {exc}"}, 400, False
+            return {"error": "Invalid path"}, 400, False
 
         return {"error": "Not Found"}, 404, False
 

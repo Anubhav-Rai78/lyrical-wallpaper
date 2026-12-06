@@ -100,7 +100,7 @@ def test_audio_decoupled_and_auto_next() -> None:
     ]
     player.current_index = 0
     player.duration_ms = 1000
-    player.position_ms = 1500
+    player._sync_mono_anchor(1500)
     player.playing = True
     player.auto_next = True
 

@@ -10,7 +10,7 @@ Window {
     minimumWidth: 1080
     minimumHeight: 700
     visible: true
-    title: "LyricWall"
+    title: "LyricalWallpaper"
     color: "#0A0C10"
 
     property bool developerMode: backend ? backend.developerMode : false
@@ -50,6 +50,17 @@ Window {
         }
     }
 
+    FileDialog {
+        id: privacyDialog
+        title: "Select Privacy Gate Image"
+        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp)"]
+        onAccepted: {
+            if (backend && selectedFile) {
+                backend.setPrivacyImagePath(selectedFile.toString())
+            }
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -76,7 +87,7 @@ Window {
                     }
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "LyricWall"
+                        text: "LyricalWallpaper"
                         color: "#F8FAFC"
                         font.bold: true
                         font.pixelSize: 20
@@ -129,6 +140,20 @@ Window {
                         palette.buttonText: "#F8FAFC"
                         background: Rectangle { color: "#0F131A"; border.color: "#1E2433"; border.width: 1; radius: 8 }
                         onClicked: if (backend) backend.toggleScript()
+                    }
+                    Button {
+                        text: "Wallpaper..."
+                        font.pixelSize: 14; font.bold: true; font.family: "Inter"
+                        palette.buttonText: "#38BDF8"
+                        background: Rectangle { color: "#0F131A"; border.color: "#1E2433"; border.width: 1; radius: 8 }
+                        onClicked: photoDialog.open()
+                    }
+                    Button {
+                        text: "Privacy Gate..."
+                        font.pixelSize: 14; font.bold: true; font.family: "Inter"
+                        palette.buttonText: "#F87171"
+                        background: Rectangle { color: "#0F131A"; border.color: "#1E2433"; border.width: 1; radius: 8 }
+                        onClicked: privacyDialog.open()
                     }
                     Row {
                         spacing: 8

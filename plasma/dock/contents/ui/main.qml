@@ -58,7 +58,7 @@ PlasmoidItem {
 
     Settings {
         id: noteStorage
-        category: "LyricWallStickyNote"
+        category: "LyricalWallpaperStickyNote"
         property string noteText: ""
     }
 

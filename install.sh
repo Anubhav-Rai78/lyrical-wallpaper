@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+install_bin_file() {
+    local src="$1"
+    local dst="$2"
+    rm -f "$dst"
+    install -m 755 "$src" "$dst"
+}
+
+
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 COMPONENTS="daemon,wallpaper,controls"
@@ -80,7 +88,7 @@ has_component() {
 }
 
 # 1. Preflight checks
-echo "=== LyricWall Preflight ==="
+echo "=== LyricalWallpaper Preflight ==="
 PLASMA_VER="$(plasmashell --version 2>/dev/null || echo 'unknown')"
 SESSION_TYPE="${XDG_SESSION_TYPE:-unknown}"
 echo "Plasma   : $PLASMA_VER"
@@ -88,26 +96,76 @@ echo "Session  : $SESSION_TYPE"
 echo "HOME     : $HOME"
 echo "Selected : $COMPONENTS"
 
-REQUIRED_APT=("mpv" "python3-venv" "qml6-module-qtwebsockets")
-PRESENT_APT=()
-MISSING_APT=()
+# Detect package manager
+PKG_MANAGER=""
+if command -v apt-get &>/dev/null; then
+    PKG_MANAGER="apt"
+elif command -v dnf &>/dev/null; then
+    PKG_MANAGER="dnf"
+elif command -v pacman &>/dev/null; then
+    PKG_MANAGER="pacman"
+elif command -v zypper &>/dev/null; then
+    PKG_MANAGER="zypper"
+fi
 
-for pkg in "${REQUIRED_APT[@]}"; do
-    if dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
-        PRESENT_APT+=("$pkg")
-    else
-        MISSING_APT+=("$pkg")
+echo "Package Manager: ${PKG_MANAGER:-unknown}"
+
+MISSING_PKGS=()
+if [[ "$PKG_MANAGER" == "apt" ]]; then
+    REQUIRED_PKGS=("mpv" "python3-venv" "qml6-module-qtwebsockets")
+    for pkg in "${REQUIRED_PKGS[@]}"; do
+        if ! dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q "install ok installed"; then
+            MISSING_PKGS+=("$pkg")
+        fi
+    done
+elif [[ "$PKG_MANAGER" == "dnf" ]]; then
+    REQUIRED_PKGS=("mpv" "python3-virtualenv" "kf6-kdeclarate" "qt6-qtwebsockets")
+    for pkg in "${REQUIRED_PKGS[@]}"; do
+        if ! rpm -q "$pkg" &>/dev/null; then
+            MISSING_PKGS+=("$pkg")
+        fi
+    done
+elif [[ "$PKG_MANAGER" == "pacman" ]]; then
+    REQUIRED_PKGS=("mpv" "python" "qt6-websockets" "ksysguard" "kpackage")
+    for pkg in "${REQUIRED_PKGS[@]}"; do
+        if ! pacman -Q "$pkg" &>/dev/null; then
+            MISSING_PKGS+=("$pkg")
+        fi
+    done
+elif [[ "$PKG_MANAGER" == "zypper" ]]; then
+    REQUIRED_PKGS=("mpv" "python3-virtualenv" "libQt6WebSockets6" "ksysstats" "kpackage")
+    for pkg in "${REQUIRED_PKGS[@]}"; do
+        if ! rpm -q "$pkg" &>/dev/null; then
+            MISSING_PKGS+=("$pkg")
+        fi
+    done
+else
+    # Fallback binary checks
+    for bin in mpv python3 kpackagetool6; do
+        if ! command -v "$bin" &>/dev/null; then
+            MISSING_PKGS+=("$bin")
+        fi
+    done
+fi
+
+if [[ ${#MISSING_PKGS[@]} -gt 0 ]]; then
+    echo "Missing system packages detected: ${MISSING_PKGS[*]}"
+    if [[ "$PKG_MANAGER" == "apt" ]]; then
+        echo "  sudo apt install -y ${MISSING_PKGS[*]}"
+    elif [[ "$PKG_MANAGER" == "dnf" ]]; then
+        echo "  sudo dnf install -y ${MISSING_PKGS[*]}"
+    elif [[ "$PKG_MANAGER" == "pacman" ]]; then
+        echo "  sudo pacman -S --needed ${MISSING_PKGS[*]}"
+    elif [[ "$PKG_MANAGER" == "zypper" ]]; then
+        echo "  sudo zypper install -y ${MISSING_PKGS[*]}"
     fi
-done
-
-echo "APT present : ${PRESENT_APT[*]:-(none)}"
-if [[ ${#MISSING_APT[@]} -gt 0 ]]; then
-    echo "APT missing : ${MISSING_APT[*]}"
-    echo ""
-    echo "Missing system packages detected. Run this command manually with sudo:"
-    echo "  sudo apt install -y ${MISSING_APT[*]}"
-    if [[ $DRY_RUN -eq 0 ]]; then
-        exit 1
+    if [[ $DRY_RUN -eq 0 && -t 0 ]]; then
+        read -r -p "Continue installation despite missing system packages? [y/N]: " cont
+        if [[ "${cont,,}" != "y" && "${cont,,}" != "yes" ]]; then
+            exit 1
+        fi
+    elif [[ $DRY_RUN -eq 0 && ! -t 0 ]]; then
+        echo "[info] Non-interactive install; proceeding with best effort."
     fi
 fi
 
@@ -144,7 +202,7 @@ record_cmd() {
 
 # Confirmation when installing interactively
 if [[ $DRY_RUN -eq 0 && $ASSUME_YES -eq 0 && -t 0 ]]; then
-    read -r -p "Install LyricWall into $HOME? [Y/n]: " reply
+    read -r -p "Install LyricalWallpaper into $HOME? [Y/n]: " reply
     if [[ "${reply,,}" == "n" || "${reply,,}" == "no" ]]; then
         echo "Aborted."
         exit 0
@@ -217,7 +275,7 @@ PYEOF
     PATHS_CREATED+=("$PREV_WP_FILE")
 fi
 
-# 3. Daemon component (venv, pip install, Deno, systemd unit, CLI)
+        # 3. Daemon component (venv, pip install, Deno, systemd unit, CLI)
 if has_component "daemon"; then
     export PIP_CACHE_DIR="$LYRICWALL_CACHE/pip"
     if [[ $DRY_RUN -eq 1 ]]; then
@@ -251,16 +309,19 @@ if has_component "daemon"; then
             fi
         fi
 
-        cp "$REPO_ROOT/cli/lyricwallctl" "$CLI_DEST"
-        cp "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
-        chmod +x "$BIN_DIR/lyricwall-gui" "$CLI_DEST"
+        install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyricwallctl"
+        install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
+        install -m 755 "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper-gui"
+        install_bin_file "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper"
+        chmod +x "$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper" "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
         PYTHON_PATH="/usr/bin/python3"
         if [[ -x "$VENV_DIR/bin/python3" ]]; then
             PYTHON_PATH="$VENV_DIR/bin/python3"
         fi
-        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$CLI_DEST"
-        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$BIN_DIR/lyricwall-gui"
-        PATHS_CREATED+=("$BIN_DIR/lyricwall-gui")
+        for b in "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl" "$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper"; do
+            sed -i "1s|#!.*|#!$PYTHON_PATH|" "$b"
+        done
+        PATHS_CREATED+=("$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper" "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl")
 
         ensure_dir "$DATA_HOME/applications"
         cp "$REPO_ROOT/packaging/lyricwall.desktop" "$DATA_HOME/applications/lyricwall.desktop"
@@ -294,16 +355,19 @@ else
     if [[ $DRY_RUN -eq 1 ]]; then
         echo "[dry-run] Would install $CLI_DEST"
     else
-        cp "$REPO_ROOT/cli/lyricwallctl" "$CLI_DEST"
-        cp "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyricwall-gui"
-        chmod +x "$BIN_DIR/lyricwall-gui" "$CLI_DEST"
+        install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyricwallctl"
+        install_bin_file "$REPO_ROOT/cli/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
+        install -m 755 "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper-gui"
+        install_bin_file "$REPO_ROOT/cli/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper"
+        chmod +x "$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper" "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl"
         PYTHON_PATH="/usr/bin/python3"
         if [[ -x "$VENV_DIR/bin/python3" ]]; then
             PYTHON_PATH="$VENV_DIR/bin/python3"
         fi
-        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$CLI_DEST"
-        sed -i "1s|#!.*|#!$PYTHON_PATH|" "$BIN_DIR/lyricwall-gui"
-        PATHS_CREATED+=("$BIN_DIR/lyricwall-gui")
+        for b in "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl" "$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper"; do
+            sed -i "1s|#!.*|#!$PYTHON_PATH|" "$b"
+        done
+        PATHS_CREATED+=("$BIN_DIR/lyricwall-gui" "$BIN_DIR/lyrical-wallpaper" "$BIN_DIR/lyricwallctl" "$BIN_DIR/lyrical-wallpaper-ctl")
 
         ensure_dir "$DATA_HOME/applications"
         cp "$REPO_ROOT/packaging/lyricwall.desktop" "$DATA_HOME/applications/lyricwall.desktop"
@@ -408,4 +472,4 @@ if [[ -x "$CLI_DEST" ]]; then
     "$CLI_DEST" seed-fallback || true
 fi
 
-echo "[ok] Installed LyricWall. Manifest written to $MANIFEST_FILE"
+echo "[ok] Installed LyricalWallpaper. Manifest written to $MANIFEST_FILE"

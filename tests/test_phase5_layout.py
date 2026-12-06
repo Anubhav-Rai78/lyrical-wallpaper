@@ -7,7 +7,7 @@ import math
 import random
 
 def test_wallpaper_json_geometry():
-    config_path = Path("/home/anubhav/MyData/Coding/lyricwall/examples/wallpaper.json")
+    config_path = Path(str(Path(__file__).resolve().parents[1]) + "/examples/wallpaper.json")
     assert config_path.exists()
     
     with open(config_path, "r", encoding="utf-8") as f:

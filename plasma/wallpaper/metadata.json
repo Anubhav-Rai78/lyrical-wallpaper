@@ -3,7 +3,7 @@
     "KPlugin": {
         "Authors": [
             {
-                "Name": "LyricWall Contributors"
+                "Name": "LyricalWallpaper Contributors"
             }
         ],
         "Category": "Multimedia",
@@ -11,7 +11,7 @@
         "Icon": "preferences-desktop-wallpaper",
         "Id": "com.lyricwall.wallpaper",
         "License": "GPL-3.0-or-later",
-        "Name": "LyricWall",
+        "Name": "LyricalWallpaper",
         "Version": "0.1.0"
     },
     "X-KDE-ParentApp": "org.kde.plasmashell",

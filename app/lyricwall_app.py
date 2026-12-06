@@ -1,4 +1,4 @@
-"""LyricWall PyQt6 + QML Desktop Application with Live Daemon WebSocket Sync."""
+"""LyricalWallpaper PyQt6 + QML Desktop Application with Live Daemon WebSocket Sync."""
 from __future__ import annotations
 
 import json
@@ -46,7 +46,7 @@ def save_user_config(updates: dict) -> None:
         pass
 
 
-class LyricWallApp(QObject):
+class LyricalWallpaperApp(QObject):
     stateChanged = pyqtSignal()
     developerModeChanged = pyqtSignal(bool)
     loadingChanged = pyqtSignal(bool)
@@ -318,6 +318,19 @@ class LyricWallApp(QObject):
                 self.runCliCommand(f"mask-select {clean}")
 
     @pyqtSlot(str)
+    def setPrivacyImagePath(self, val: str) -> None:
+        clean = val.replace("file://", "") if val.startswith("file://") else val
+        if clean and os.path.exists(clean):
+            cache_dir = Path.home() / ".cache" / "lyricwall"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            dest = cache_dir / "privacy_gate.jpg"
+            try:
+                import shutil
+                shutil.copy2(clean, dest)
+            except Exception:
+                pass
+
+    @pyqtSlot(str)
     def loadPlaylist(self, url: str) -> None:
         clean_url = url.strip()
         if not clean_url:
@@ -374,10 +387,53 @@ class LyricWallApp(QObject):
         self._send_cmd({"action": "seek", "position_ms": self._position_ms})
 
     @pyqtSlot(bool)
+    @pyqtSlot(bool)
+    def setAudioEnabled(self, enabled: bool) -> None:
+        self.setAudio(enabled)
     def setAudio(self, enabled: bool) -> None:
         self._audio_enabled = bool(enabled)
         self.audioEnabledChanged.emit(self._audio_enabled)
         self._send_cmd({"action": "set_audio", "enabled": self._audio_enabled})
+
+    @pyqtSlot(bool)
+    def setPrivacyMode(self, enabled: bool) -> None:
+        self._privacy_mode = bool(enabled)
+        self.stateChanged.emit()
+        self._send_cmd({"action": "privacy"})
+
+    @pyqtSlot(str)
+    def setScriptMode(self, mode: str) -> None:
+        self._script_mode = str(mode)
+        self.stateChanged.emit()
+        self._send_cmd({"action": "script_mode", "mode": mode})
+
+    @pyqtSlot(str, bool)
+    def setWallpaperImage(self, path: str, trim_borders: bool) -> None:
+        self.wallpaperImagePath = path
+
+    @pyqtSlot(str)
+    def setPrivacyGateImage(self, path: str) -> None:
+        self.setPrivacyImagePath(path)
+
+    @pyqtSlot()
+    def togglePlayPause(self) -> None:
+        self.togglePlay()
+
+    @pyqtSlot(int)
+    def setSyncOffsetMs(self, offset_ms: int) -> None:
+        save_user_config({"sync_offset_ms": int(offset_ms)})
+
+    @pyqtSlot()
+    def resolveAllLyrics(self) -> None:
+        self.resolveAll()
+
+    @pyqtSlot()
+    def runDoctor(self) -> None:
+        self.runCliCommand("doctor")
+
+    @pyqtSlot(str)
+    def logStatus(self, msg: str) -> None:
+        pass
 
     @pyqtSlot(bool)
     def setAutoNext(self, enabled: bool) -> None:
@@ -421,14 +477,18 @@ class LyricWallApp(QObject):
         return out
 
 
+LyricWallApp = LyricalWallpaperApp
+
+
 def main() -> int:
     app = QGuiApplication(sys.argv)
-    app.setApplicationName("LyricWall")
-    app.setOrganizationName("LyricWall")
+    app.setApplicationName("LyricalWallpaper")
+    app.setOrganizationName("LyricalWallpaper")
 
     engine = QQmlApplicationEngine()
-    backend = LyricWallApp()
+    backend = LyricalWallpaperApp()
     engine.rootContext().setContextProperty("backend", backend)
+    engine.rootContext().setContextProperty("bridge", backend)
 
     qml_path = Path(__file__).resolve().parent / "ui" / "MainWindow.qml"
     engine.load(QUrl.fromLocalFile(str(qml_path)))

@@ -172,9 +172,12 @@ def cmd_uninstall(args: argparse.Namespace) -> int:
     cli_path = Path(manifest.get("cli_path") or p["cli"])
     data_dir = Path(manifest.get("data_dir") or p["data_dir"])
     gui_bin = cli_path.parent / "lyricwall-gui"
+    lyrical_wp = cli_path.parent / "lyrical-wallpaper"
+    lyrical_ctl = cli_path.parent / "lyrical-wallpaper-ctl"
+    lyrical_d = cli_path.parent / "lyrical-wallpaperd"
     desktop_file = Path.home() / ".local" / "share" / "applications" / "lyricwall.desktop"
     icon_file = Path.home() / ".local" / "share" / "icons" / "hicolor" / "scalable" / "apps" / "lyricwall.svg"
-    for target in (cli_path, gui_bin, desktop_file, icon_file):
+    for target in (cli_path, gui_bin, lyrical_wp, lyrical_ctl, lyrical_d, desktop_file, icon_file):
         if target.exists() or target.is_symlink():
             if dry_run:
                 print(f"[dry-run] Would remove {target}")

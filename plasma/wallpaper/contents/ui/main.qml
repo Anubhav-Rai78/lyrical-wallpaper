@@ -1,5 +1,5 @@
 /*
-- LyricWall live synced-lyrics wallpaper (Cohesive Triptych Edition)
+- LyricalWallpaper live synced-lyrics wallpaper (Cohesive Triptych Edition)
 - License: GPL-3.0-or-later
  */
 pragma ComponentBehavior: Bound
@@ -48,13 +48,18 @@ WallpaperItem {
     // Privacy Shoji Gate transition state (1.0 = closed privacy gate, 0.0 = open live view)
     readonly property bool privacyActive: root.privacyMode || root.wallpaperState === "PRIVACY"
     property real gateProgress: privacyActive ? 1.0 : 0.0
-    readonly property string privacyGateImage: StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/privacy_gate.jpg"
+    readonly property string privacyGateImage: StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/privacy_gate.jpg" + "?v=" + runtimeSettings.imageRev
 
     onPrivacyActiveChanged: {
         gateAnim.stop()
         gateAnim.to = root.privacyActive ? 1.0 : 0.0
         gateAnim.easing.type = root.privacyActive ? Easing.InOutCubic : Easing.OutQuart
         gateAnim.start()
+        if (!root.privacyActive) {
+            root.playbackTime = root.serverPosition
+            root.localTrackPosition = root.serverPosition
+            lyricColumnContainer.updateLayout()
+        }
     }
 
     NumberAnimation {
@@ -106,7 +111,7 @@ WallpaperItem {
         xhr.open("POST", "http://127.0.0.1:" + port + "/v1/player/" + endpoint)
         if (root.wsToken !== "") {
             xhr.setRequestHeader("Authorization", "Bearer " + root.wsToken)
-            xhr.setRequestHeader("X-LyricWall-Token", root.wsToken)
+            xhr.setRequestHeader("X-LyricalWallpaper-Token", root.wsToken)
         }
         xhr.send()
     }
@@ -117,11 +122,12 @@ WallpaperItem {
         property string token: ""
         property int wsPort: 8765
         property string wallpaperImage: "/home/anubhav/Pictures/Camera/white border.png"
+        property int imageRev: 1
     }
 
     Settings {
         id: noteStorage
-        category: "LyricWallStickyNote"
+        category: "LyricalWallpaperStickyNote"
         property string noteText: ""
     }
 
@@ -135,8 +141,17 @@ WallpaperItem {
                 var prevPlay = root.isPlaying
                 var prevPause = root.daemonPaused
 
+                if (data.image_rev !== undefined) {
+                    runtimeSettings.imageRev = Number(data.image_rev)
+                }
                 if (data.privacy_mode !== undefined) {
+                    var prevPrivacy = root.privacyMode
                     root.privacyMode = Boolean(data.privacy_mode)
+                    if (prevPrivacy && !root.privacyMode) {
+                        root.playbackTime = root.serverPosition
+                        root.localTrackPosition = root.serverPosition
+                        lyricColumnContainer.updateLayout()
+                    }
                 }
                 if (data.title !== undefined) {
                     var nextTitle = root.privacyMode ? "" : String(data.title || "")
@@ -239,7 +254,7 @@ WallpaperItem {
         id: localPosTimer
         interval: 100
         repeat: true
-        running: root.visible && !root.privacyMode && root.wsConnected && root.isPlaying && !root.daemonPaused && root.lyricMode === "synced" && root.testModeVariant === "" && root.previewProgress < 0.0
+        running: root.visible && !root.privacyActive && root.wsConnected && root.isPlaying && !root.daemonPaused && root.lyricMode === "synced" && root.testModeVariant === "" && root.previewProgress < 0.0
         onTriggered: {
             root.localTrackPosition += 0.1
             root.playbackTime = root.localTrackPosition
@@ -305,7 +320,7 @@ WallpaperItem {
         to: 1.0
         duration: 420
         easing.type: Easing.OutQuart
-        running: root.testModeVariant !== "transition" && root.previewProgress < 0.0
+        running: root.testModeVariant !== "transition" && root.previewProgress < 0.0 && !root.privacyActive
         onRunningChanged: {
             if (!running && root.previewProgress < 0.0) {
                 root.oldActiveIndex = root.activeIndex
@@ -326,8 +341,8 @@ WallpaperItem {
         readonly property bool isDefaultBorderImg: runtimeSettings.wallpaperImage.toLowerCase().indexOf("white border") !== -1
         readonly property string imgSource: {
             if (isPrivacy || runtimeSettings.wallpaperImage === "") return ""
-            if (isDefaultBorderImg) return StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/center_clean.png"
-            return "file://" + runtimeSettings.wallpaperImage
+            var base = isDefaultBorderImg ? (StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/center_clean.png") : ("file://" + runtimeSettings.wallpaperImage)
+            return base + "?v=" + runtimeSettings.imageRev
         }
         readonly property real bottomSafeMargin: 62
         readonly property real sideStripWidth: Math.round(width * 0.076)

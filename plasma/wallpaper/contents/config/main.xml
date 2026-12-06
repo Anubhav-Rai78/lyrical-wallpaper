@@ -8,6 +8,9 @@
     <entry name="Image" type="String">
       <default></default>
     </entry>
+    <entry name="PrivacyImage" type="String">
+      <default></default>
+    </entry>
     <entry name="Mode" type="String">
       <default>LIVE</default>
     </entry>
