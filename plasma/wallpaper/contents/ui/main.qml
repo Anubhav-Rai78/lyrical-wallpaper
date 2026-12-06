@@ -4,6 +4,7 @@
  */
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Window
 import QtQuick.Effects
 import QtCore
 import org.kde.plasma.plasmoid
@@ -48,7 +49,7 @@ WallpaperItem {
     // Privacy Shoji Gate transition state (1.0 = closed privacy gate, 0.0 = open live view)
     readonly property bool privacyActive: root.privacyMode || root.wallpaperState === "PRIVACY"
     property real gateProgress: privacyActive ? 1.0 : 0.0
-    readonly property string privacyGateImage: StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/privacy_gate.jpg" + "?v=" + runtimeSettings.imageRev
+    readonly property string privacyGateImage: StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/privacy_gate.jpg" + (runtimeSettings.imageRev > 1 ? ("?v=" + runtimeSettings.imageRev) : "")
 
     onPrivacyActiveChanged: {
         gateAnim.stop()
@@ -179,13 +180,13 @@ WallpaperItem {
                 }
                 if (data.position_ms !== undefined) {
                     root.serverPosition = data.position_ms / 1000.0
-                    if (linesChanged || Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
+                    if (!root.privacyMode && (linesChanged || Math.abs(root.localTrackPosition - root.serverPosition) > 0.45)) {
                         root.localTrackPosition = root.serverPosition
                         root.playbackTime = root.serverPosition
                     }
                 } else if (data.position !== undefined) {
                     root.serverPosition = data.position
-                    if (linesChanged || Math.abs(root.localTrackPosition - root.serverPosition) > 0.45) {
+                    if (!root.privacyMode && (linesChanged || Math.abs(root.localTrackPosition - root.serverPosition) > 0.45)) {
                         root.localTrackPosition = root.serverPosition
                         root.playbackTime = root.serverPosition
                     }
@@ -252,9 +253,9 @@ WallpaperItem {
 
     Timer {
         id: localPosTimer
-        interval: 100
+        interval: 250
         repeat: true
-        running: root.visible && !root.privacyActive && root.wsConnected && root.isPlaying && !root.daemonPaused && root.lyricMode === "synced" && root.testModeVariant === "" && root.previewProgress < 0.0
+        running: (Window.window ? Window.window.active : true) && root.visible && !root.privacyActive && root.wsConnected && root.isPlaying && !root.daemonPaused && root.lyricMode === "synced" && root.testModeVariant === "" && root.previewProgress < 0.0
         onTriggered: {
             root.localTrackPosition += 0.1
             root.playbackTime = root.localTrackPosition
@@ -297,38 +298,77 @@ WallpaperItem {
         return idx
     }
 
-    property int activeIndex: getActiveIndex()
-    property int oldActiveIndex: root.testModeVariant === "transition" ? 4 : activeIndex
+    property int activeIndex: 0
+    property int oldActiveIndex: root.testModeVariant === "transition" ? 4 : 0
 
-    onActiveIndexChanged: {
-        if (root.activeIndex !== root.oldActiveIndex && root.previewProgress < 0.0) {
-            var delta = Math.abs(root.activeIndex - root.oldActiveIndex)
-            anim.duration = (delta > 1) ? 250 : 380
-            root.scrollProgress = 0.0
-            anim.restart()
+    function syncIndicesFromPlayback() {
+        var nextIdx = getActiveIndex()
+        if (nextIdx !== root.activeIndex) {
+            root.oldActiveIndex = root.activeIndex
+            root.activeIndex = nextIdx
+        }
+        var nextPos = getExactLinePos()
+        if (Math.abs(nextPos - root.exactLinePos) >= 0.002) {
+            root.exactLinePos = nextPos
+            if (root.previewProgress < 0.0) {
+                root.scrollProgress = root.exactLinePos - Math.floor(root.exactLinePos)
+            }
+        }
+    }
+
+    function lineStartSec(idx) {
+        if (!root.lines || root.lines.length === 0) return 0.0
+        var clamped = Math.max(0, Math.min(root.lines.length - 1, idx))
+        var ln = root.lines[clamped]
+        return (ln.t !== undefined) ? Number(ln.t) : (Number(ln.time_ms || 0) / 1000.0)
+    }
+
+    function getExactLinePos() {
+        if (root.testModeVariant === "start_settled") return 0.0
+        if (root.testModeVariant === "end_settled") return Math.max(0.0, root.lines.length - 1)
+        if (root.testModeVariant === "transition") return 4.5
+        if (!root.lines || root.lines.length === 0) return 0.0
+        if (root.lines.length === 1) return 0.0
+
+        var t = root.playbackTime
+        var idx = root.activeIndex
+        var n = root.lines.length
+        if (idx >= n - 1) return n - 1
+
+        var t0 = lineStartSec(idx)
+        var t1 = lineStartSec(idx + 1)
+        if (t1 <= t0 + 0.05) return idx
+
+        var rawU = (t - t0) / (t1 - t0)
+        var u = Math.max(0.0, Math.min(1.0, rawU))
+        var easedU = u * u * (3.0 - 2.0 * u)
+        return idx + easedU
+    }
+
+    property real exactLinePos: getExactLinePos()
+
+    onPlaybackTimeChanged: {
+        if (root.privacyActive || !root.visible) return
+        if (!root.lines || root.lines.length === 0) return
+        var prevPos = root.exactLinePos
+        var prevIdx = root.activeIndex
+        syncIndicesFromPlayback()
+        if (root.previewProgress < 0.0 && (Math.abs(root.exactLinePos - prevPos) >= 0.002 || root.activeIndex !== prevIdx)) {
+            lyricColumnContainer.updateLayout()
+        }
+    }
+
+    onLinesChanged: {
+        root.oldActiveIndex = 0
+        root.activeIndex = 0
+        root.exactLinePos = getExactLinePos()
+        if (!root.privacyActive && root.visible) {
+            lyricColumnContainer.updateLayout()
         }
     }
 
     onScrollProgressChanged: lyricColumnContainer.updateLayout()
     onPreviewProgressChanged: lyricColumnContainer.updateLayout()
-
-    NumberAnimation {
-        id: anim
-        target: root
-        property: "scrollProgress"
-        from: 0.0
-        to: 1.0
-        duration: 420
-        easing.type: Easing.OutQuart
-        running: root.testModeVariant !== "transition" && root.previewProgress < 0.0 && !root.privacyActive
-        onRunningChanged: {
-            if (!running && root.previewProgress < 0.0) {
-                root.oldActiveIndex = root.activeIndex
-                root.scrollProgress = 1.0
-                lyricColumnContainer.updateLayout()
-            }
-        }
-    }
 
     // Main Background Container with Ambient Color-Sampled Frosted Pillarbox
     Rectangle {
@@ -342,7 +382,7 @@ WallpaperItem {
         readonly property string imgSource: {
             if (isPrivacy || runtimeSettings.wallpaperImage === "") return ""
             var base = isDefaultBorderImg ? (StandardPaths.writableLocation(StandardPaths.GenericCacheLocation) + "/lyricwall/center_clean.png") : ("file://" + runtimeSettings.wallpaperImage)
-            return base + "?v=" + runtimeSettings.imageRev
+            return base + (runtimeSettings.imageRev > 1 ? ("?v=" + runtimeSettings.imageRev) : "")
         }
         readonly property real bottomSafeMargin: 62
         readonly property real sideStripWidth: Math.round(width * 0.076)
@@ -351,7 +391,7 @@ WallpaperItem {
         // 1. Blurred ambient backdrop sampled from the clean borderless bedroom photo
         Image {
             id: ambientSource
-            cache: false
+            cache: true
             anchors.fill: parent
             source: bgContainer.imgSource
             fillMode: Image.PreserveAspectCrop
@@ -361,7 +401,7 @@ WallpaperItem {
         MultiEffect {
             anchors.fill: parent
             source: ambientSource
-            visible: bgContainer.liveSceneVisible && ambientSource.status === Image.Ready
+            visible: !root.privacyActive && bgContainer.liveSceneVisible && ambientSource.status === Image.Ready
             blurEnabled: true
             blur: 1.0
             blurMax: 64
@@ -386,7 +426,7 @@ WallpaperItem {
         // 2. Sharp, 100% border-free central bedroom photo at original sleek ratio
         Image {
             id: wallpaperImage
-            cache: false
+            cache: true
             x: bgContainer.sideStripWidth
             y: 0
             width: bgContainer.centerWidth
@@ -445,7 +485,7 @@ WallpaperItem {
             }
 
             SequentialAnimation on ambientPulse {
-                running: leftMusicStrip.visible && root.isPlaying && !root.daemonPaused
+                running: (Window.window ? Window.window.active : true) && root.visible && !root.privacyActive && leftMusicStrip.visible && root.isPlaying && !root.daemonPaused
                 loops: Animation.Infinite
                 NumberAnimation { from: 0.0; to: 1.0; duration: 2200; easing.type: Easing.InOutSine }
                 NumberAnimation { from: 1.0; to: 0.0; duration: 2200; easing.type: Easing.InOutSine }
@@ -686,7 +726,7 @@ WallpaperItem {
                     to: 360
                     duration: 5200
                     loops: Animation.Infinite
-                    running: root.isPlaying && !root.daemonPaused
+                    running: (Window.window ? Window.window.active : true) && root.visible && !root.privacyActive && root.isPlaying && !root.daemonPaused
                 }
             }
         }
@@ -718,9 +758,9 @@ WallpaperItem {
                     width: privacyShojiGate.width
                     height: privacyShojiGate.height
                     source: root.privacyGateImage
-                    cache: false
+                    cache: true
                     fillMode: Image.PreserveAspectCrop
-                    asynchronous: false
+                    asynchronous: true
                     smooth: true
                 }
 
@@ -754,9 +794,9 @@ WallpaperItem {
                     width: privacyShojiGate.width
                     height: privacyShojiGate.height
                     source: root.privacyGateImage
-                    cache: false
+                    cache: true
                     fillMode: Image.PreserveAspectCrop
-                    asynchronous: false
+                    asynchronous: true
                     smooth: true
                 }
 
@@ -885,7 +925,17 @@ WallpaperItem {
             return items
         }
 
+        property real lastLayoutKey: -999999.0
+        property string lastLayoutMode: ""
+
         function updateLayout() {
+            var key = (root.previewProgress >= 0.0) ? (root.previewProgress + 100.0) : root.exactLinePos
+            if (root.lyricMode === lastLayoutMode && Math.abs(key - lastLayoutKey) < 0.0005) {
+                return
+            }
+            lastLayoutKey = key
+            lastLayoutMode = root.lyricMode
+
             if (root.lyricMode === "plain") {
                 var usablePlainW = lyricColumnContainer.width * 0.94
                 for (var i = 0; i < lineRepeater.count; i++) {
@@ -902,44 +952,41 @@ WallpaperItem {
                 return
             }
 
-            var a0 = (root.previewProgress >= 0.0) ? Math.max(0, root.activeIndex - 1) : root.oldActiveIndex
-            var a1 = root.activeIndex
-            var p = (root.previewProgress >= 0.0) ? root.previewProgress : root.scrollProgress
-            var delta = a1 - a0
+            var pos = (root.previewProgress >= 0.0)
+                ? (Math.max(0, root.activeIndex - 1) + root.previewProgress)
+                : root.exactLinePos
 
-            var L0 = computeLayoutForAnchor(a0)
-            var L1 = computeLayoutForAnchor(a1)
+            var anchorIdx = Math.floor(pos)
+            var frac = pos - anchorIdx
+
+            var L0 = computeLayoutForAnchor(anchorIdx)
+            var L1 = computeLayoutForAnchor(anchorIdx + 1)
 
             for (var j = 0; j < lineRepeater.count; j++) {
                 var rItem = lineRepeater.itemAt(j) as LyricLineText
                 if (!rItem) continue
 
-                var src = L0[j]
-                var targetSlot = j - delta
-                var dstY = src.y
-                var dstPx = src.effectivePx
-                var dstOp = 0.0
+                var s0 = L0[j]
+                var s1 = L1[j]
 
-                if (targetSlot >= 0 && targetSlot < 13) {
-                    dstY = L1[targetSlot].y
-                    dstPx = L1[targetSlot].effectivePx
-                    dstOp = L1[targetSlot].opacity
-                } else if (targetSlot < 0) {
-                    dstY = L1[0].y - (Math.abs(targetSlot) * 28)
-                    dstPx = L1[0].effectivePx
-                    dstOp = 0.0
-                } else {
-                    dstY = L1[12].y + ((targetSlot - 12) * 28)
-                    dstPx = L1[12].effectivePx
-                    dstOp = 0.0
-                }
+                var raw0 = String(s0.text || "").trim()
+                var raw1 = String(s1.text || "").trim()
+                var gapScale0 = (s0.valid && raw0.length === 0) ? 0.35 : 1.0
+                var gapScale1 = (s1.valid && raw1.length === 0) ? 0.35 : 1.0
 
-                rItem.textVal = src.text
-                rItem.validVal = src.valid
-                rItem.y = src.y + (dstY - src.y) * p
-                var curPx = src.effectivePx + (dstPx - src.effectivePx) * p
-                rItem.scaleVal = curPx / 42.0
-                rItem.opacityVal = src.opacity + (dstOp - src.opacity) * p
+                var curY = s0.y + (s1.y - s0.y) * frac
+                var curPx = s0.effectivePx + (s1.effectivePx - s0.effectivePx) * frac
+                var curOp = (s0.opacity * gapScale0) + ((s1.opacity * gapScale1) - (s0.opacity * gapScale0)) * frac
+
+                var chosen = (frac < 0.5) ? s0 : s1
+                var trimmed = String(chosen.text || "").trim()
+                var stablePx = (frac < 0.5) ? s0.effectivePx : s1.effectivePx
+
+                rItem.textVal = chosen.text
+                rItem.validVal = chosen.valid && trimmed.length > 0
+                rItem.y = curY
+                rItem.scaleVal = stablePx / 42.0
+                rItem.opacityVal = rItem.validVal ? curOp : 0.0
             }
         }
 
