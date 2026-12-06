@@ -14,9 +14,11 @@ jobs:
           python-version: "3.12"
       - name: Install test tools and dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1
-          python -m pip install pytest websockets yt-dlp pillow PyQt6 PyQt6
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1 libegl1 libxcb-cursor0
+          python -m pip install pytest websockets yt-dlp pillow PyQt6
       - name: Run unit tests
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: PYTHONPATH=daemon pytest -v
       - name: Run Doctor CLI check
         run: python3 cli/lyricwallctl doctor
